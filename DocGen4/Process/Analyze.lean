@@ -122,7 +122,7 @@ def getName : ModuleMember → Name
 
 def getDocString : ModuleMember → Option (String ⊕ (VersoDocString × String))
 | docInfo i => i.getDocString
-| modDoc _ => some (.inl i.doc)
+| modDoc i => some (.inl i.doc)
 
 def shouldRender : ModuleMember → Bool
 | docInfo i => i.shouldRender
