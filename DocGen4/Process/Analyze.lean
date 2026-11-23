@@ -122,7 +122,7 @@ def getName : ModuleMember → Name
 
 def getDocString : ModuleMember → Option (String ⊕ (VersoDocString × String))
 | docInfo i => i.getDocString
-| modDoc i => some (.inl i.doc)
+| modDoc _ => some (.inl i.doc)
 
 def shouldRender : ModuleMember → Bool
 | docInfo i => i.shouldRender
@@ -193,6 +193,14 @@ def mkOptions : IO DocGenOptions := do
   | some "1" => return ⟨false⟩
   | _ => return {}
 
+/-- Maps each imported constant to the index of the first module declaring it. -/
+private def mkName2ModIdx (env : Environment) : Std.HashMap Name ModuleIdx := Id.run do
+  let mut m := {}
+  for h : idx in [:env.header.moduleData.size] do
+    for n in env.header.moduleData[idx].constNames do
+      m := m.insertIfNew n idx
+  return m
+
 /-- Collect Lean `export` aliases together with their defining modules. -/
 def getExportAliases (env : Environment) : Array ExportAlias := Id.run do
   let mut aliases := #[]
@@ -257,7 +265,7 @@ def process (task : AnalyzeTask) : MetaM AnalyzerResult := do
     res := res.insert moduleName {module with members := module.members.qsort ModuleMember.order}
 
   return {
-    name2ModIdx := env.const2ModIdx,
+    name2ModIdx := mkName2ModIdx env,
     moduleNames := allModules,
     moduleInfo := res,
     exportAliases := getExportAliases env,
