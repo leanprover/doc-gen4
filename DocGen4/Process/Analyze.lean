@@ -76,6 +76,15 @@ structure ExportAlias where
   targetName : Name
   deriving Inhabited
 
+/-- Collect Lean `export` aliases together with their defining modules. -/
+def getExportAliases (env : Environment) : Array ExportAlias := Id.run do
+  let mut aliases := #[]
+  for _h : i in 0...env.header.moduleNames.size do
+    let moduleName := env.header.moduleNames[i]!
+    for (aliasName, targetName) in aliasExtension.getModuleEntries env i do
+      aliases := aliases.push { moduleName, aliasName, targetName }
+  return aliases
+
 /--
 The result of running a full doc-gen analysis on a project.
 -/
@@ -200,15 +209,6 @@ private def mkName2ModIdx (env : Environment) : Std.HashMap Name ModuleIdx := Id
     for n in env.header.moduleData[idx].constNames do
       m := m.insertIfNew n idx
   return m
-
-/-- Collect Lean `export` aliases together with their defining modules. -/
-def getExportAliases (env : Environment) : Array ExportAlias := Id.run do
-  let mut aliases := #[]
-  for _h : i in 0...env.header.moduleNames.size do
-    let moduleName := env.header.moduleNames[i]!
-    for (aliasName, targetName) in aliasExtension.getModuleEntries env i do
-      aliases := aliases.push { moduleName, aliasName, targetName }
-  return aliases
 
 /--
 Run the doc-gen analysis on all modules that are loaded into the `Environment`
