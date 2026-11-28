@@ -558,7 +558,7 @@ private def ReadStmts.getModuleNames (s : ReadStmts) : IO (Array Name) := withDb
   return names
 
 open Lean SQLite.Blob in
-private def ReadStmts.getModuleSourceUrls (s : ReadStmts) : IO (Std.HashMap Name String) := withDbContext "read:source_urls" do
+private def ReadStmts.getModuleSourceUrls (s : ReadStmts) : IO (Std.HashMap Name String) := withDbContext "read:modules:source_urls" do
   let mut urls : Std.HashMap Name String := {}
   while (← s.getModuleSourceUrlsStmt.step) do
     let name := (← s.getModuleSourceUrlsStmt.columnText 0).toName
