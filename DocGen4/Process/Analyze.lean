@@ -183,6 +183,14 @@ def mkOptions : IO DocGenOptions := do
   | some "1" => return ⟨false⟩
   | _ => return {}
 
+/-- Maps each imported constant to the index of the first module declaring it. -/
+private def mkName2ModIdx (env : Environment) : Std.HashMap Name ModuleIdx := Id.run do
+  let mut m := {}
+  for h : idx in [:env.header.moduleData.size] do
+    for n in env.header.moduleData[idx].constNames do
+      m := m.insertIfNew n idx
+  return m
+
 /--
 Run the doc-gen analysis on all modules that are loaded into the `Environment`
 of this `MetaM` run and mentioned by the `AnalyzeTask`.
@@ -218,6 +226,15 @@ def process (task : AnalyzeTask) : MetaM AnalyzerResult := do
         }
         let analysis ← Prod.fst <$> ((DocInfo.ofConstant (name, cinfo)).run options).toIO config { env := env } {} {}
         if let some dinfo := analysis then
+          -- Record whether the declaration (transitively) depends on `sorryAx`,
+          -- so the documentation can mark it. `Lean.collectAxioms` resolves
+          -- imported declarations through the precomputed exported-axioms
+          -- extension, so this walk stays module-local.
+          let dinfo ← if dinfo.shouldRender then
+            let axs ← collectAxioms name
+            pure (dinfo.setDependsOnSorryAx (axs.contains ``sorryAx))
+          else
+            pure dinfo
           let moduleName := allModules[modidx]!
           let module := res[moduleName]!
           return res.insert moduleName {module with members := module.members.push (ModuleMember.docInfo dinfo)}
@@ -238,7 +255,7 @@ def process (task : AnalyzeTask) : MetaM AnalyzerResult := do
     res := res.insert moduleName {module with members := module.members.qsort ModuleMember.order}
 
   return {
-    name2ModIdx := env.const2ModIdx,
+    name2ModIdx := mkName2ModIdx env,
     moduleNames := allModules,
     moduleInfo := res,
   }
