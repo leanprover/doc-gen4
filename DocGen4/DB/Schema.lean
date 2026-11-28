@@ -366,7 +366,6 @@ CREATE TABLE IF NOT EXISTS tactic_tags (
   internal_name TEXT NOT NULL,
   tag TEXT NOT NULL,
   PRIMARY KEY (module_name, internal_name, tag),
-  FOREIGN KEY (module_name, internal_name, tag),
   FOREIGN KEY (module_name, internal_name) REFERENCES tactics(module_name, internal_name) ON DELETE CASCADE
 );
 
