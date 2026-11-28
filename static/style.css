@@ -191,7 +191,7 @@ header {
     }
 
     body .nav {
-        width: 100vw;
+        width: 100%;
         max-width: 100vw;
         margin-left: 1em;
         z-index: 1;
@@ -299,8 +299,8 @@ header .header_filename {
     animation: marquee 10s linear infinite;
 }
 @keyframes marquee {
-    0% { transform: translate(100%, 0); }
-    100% { transform: translate(-100%, 0); }
+    0% { transform: translate(100%); }
+    100% { transform: translate(-100%); }
 }
 
 #autocomplete_results[state="done"]:empty {
@@ -331,6 +331,7 @@ header .header_filename {
 #search_results {
     width: 100%;
 }
+
 #search_results[state="done"]:empty::before {
     content: '(no results)';
     font-style: italic;
@@ -683,6 +684,10 @@ main h2, main h3, main h4, main h5, main h6 {
     text-decoration: underline wavy #cca733;
 }
 
+.decl.sorry_dep .decl_name {
+    text-decoration: underline dashed #cca733;
+}
+
 .decl .sorry_msg > strong {
     color: #a90000;
 }
@@ -833,4 +838,9 @@ a:hover {
     padding-top: 2em;
     margin-top: 2em;
     margin-bottom: 2em;
+}
+
+/* Verso generates list items as `<li><p>...</p></li>` (a loose list); make the first paragraph inline so it lays out like the text in `<li>...</li>`. */
+li > p:first-child {
+  display: inline;
 }
