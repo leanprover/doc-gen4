@@ -271,7 +271,7 @@ module_facet docInfo (mod) : FilePath := do
   let exeJob ← «doc-gen4».fetch
   let bibPrepassJob ← bibPrepass.fetch
   let coreJob ← coreDocs.fetch
-  let modJob ← mod.leanArts.fetch
+  let modJob ← mod.irArts.fetch
   -- Build all documentation for imported modules
   let imports ← (← mod.imports.fetch).await
   let depDocJobs := Job.mixArray <| ← imports.mapM fun mod => fetch <| mod.facet `docInfo
