@@ -246,6 +246,8 @@ def htmlOutputIndex (baseConfig : SiteBaseContext) (modules : Array JsonModule) 
       -- Extract module name from filename: "declaration-data-Foo.Bar.bmp" -> "Foo.Bar"
       let modName := entry.fileName.drop "declaration-data-".length |>.dropEnd ".bmp".length |>.toString
       if freshModuleNames.contains modName then continue
+      -- Left over from a build in which the module was local: it is external now.
+      if isExternalModule baseConfig.localModuleRoots modName.toName then continue
       let fileContent ← FS.readFile entry.path
       match Json.parse fileContent with
       | .error err =>
@@ -353,8 +355,10 @@ where subsequent builds include HTML modules from previous builds.
 -/
 def updateNavbarFromDisk (buildDir : System.FilePath) : IO Unit := do
   let docDir := basePath buildDir
-  -- Scan for all existing module HTML files
-  let existingModules ← scanModuleHtmlFiles docDir
+  -- Scan for all existing module HTML files, except those left over from a build in which the
+  -- module was local, if it is external now
+  let localRoots ← getLocalModuleRoots
+  let existingModules := (← scanModuleHtmlFiles docDir).filter (!isExternalModule localRoots ·)
   -- Load references for base context
   let contents ← FS.readFile (declarationsBasePath buildDir / "references.json") <|> (pure "[]")
   let refs : Array BibItem ← match Json.parse contents with

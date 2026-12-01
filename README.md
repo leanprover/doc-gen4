@@ -126,6 +126,14 @@ declarations, and its tactics. The same step deletes local modules whose source 
 exists, so a build directory kept between incremental builds does not go on listing them. Changing
 any of these variables invalidates what was built under the old values.
 
+Pages and search data left in the build directory by an earlier build in which a module was local
+are omitted from the navigation bar and the search index once it is external, but they are not
+deleted, so start from a clean build directory (or at least a clean `doc` directory) when you turn
+interproject linking on for an existing build, to keep the old pages out of the published site.
+Likewise, when several local libraries share a build directory, the tactics page shows the external
+tactics as seen by whichever library was documented last: if the libraries extend the documentation
+of the same external tactic differently, only one library's extensions appear.
+
 When `DOCGEN_LOCAL_MODULE_ROOTS` is unset the behaviour is unchanged, i.e. the full import closure
 is documented.
 

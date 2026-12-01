@@ -420,8 +420,19 @@ toggle_build() {
   (cd "$TOGGLE_DIR" && env DOCGEN_DEPS_DOCS_URL=https://deps.example/fallback/ \
     DOCGEN_LOCAL_MODULE_ROOTS="$1" lake build Project:docs)
 }
+# A full build of LibB first: once interproject linking is on, LibB is external, and its page,
+# though still on disk, is left out of the navigation bar and the search index.
+(cd "$TOGGLE_DIR" && lake build LibB:docs)
+check_contains "$TOGGLE_DIR/.lake/build/doc/navbar.html" 'LibB'
 # DepA is local, then external, then local again.
 toggle_build Project,DepA
+for f in navbar.html declarations/declaration-data.bmp; do
+  if grep -Fq 'libBGreeting' "$TOGGLE_DIR/.lake/build/doc/$f" || grep -Fq 'LibB.html' "$TOGGLE_DIR/.lake/build/doc/$f"; then
+    echo "FAIL: $f still lists the external LibB"
+    exit 1
+  fi
+  echo "OK: $f leaves out the external LibB"
+done
 check_contains "$TOGGLE_DIR/.lake/build/doc/DepA.html" 'A greeting from the first dependency'
 toggle_build Project
 # As in a clean build with these roots, nothing of DepA's local documentation is left.
