@@ -442,6 +442,9 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
         exeJob.mapM fun exeFile => do
           addLocalModuleRootsTrace
           addDepsDocsUrlsTrace
+          -- The HTML depends on how Verso docstrings are rendered (`DOCGEN_VERSO_RENDER`).
+          let versoRender := (← IO.getEnv "DOCGEN_VERSO_RENDER").getD ""
+          addTrace <| BuildTrace.ofHash (.ofString s!"DOCGEN_VERSO_RENDER={versoRender}")
           buildFileUnlessUpToDate' markerFile do
             logInfo description
             if !localRoots.isEmpty then
