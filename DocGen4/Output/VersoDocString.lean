@@ -152,11 +152,35 @@ partial def elemToHtml (funName : String) (inLink : Bool) (e : DocInline)
 
 end
 
+/--
+Removes trailing whitespace from inline content. MD4Lean strips it from the end of a paragraph, and
+Verso keeps the source's final newline, so this keeps paragraphs identical to the Markdown path.
+-/
+partial def trimInlinesEnd (xs : Array (Doc.Inline DocInline)) : Array (Doc.Inline DocInline) :=
+  match xs.back? with
+  | some (.text s) =>
+    let s' := s.trimAsciiEnd.copy
+    if s'.isEmpty then trimInlinesEnd xs.pop else xs.pop.push (.text s')
+  | some (.linebreak _) => trimInlinesEnd xs.pop
+  | some (.concat ys) => xs.pop.push (.concat (trimInlinesEnd ys))
+  | _ => xs
+
+/-- Removes leading whitespace from inline content, like `trimInlinesEnd`. -/
+partial def trimInlinesStart (xs : Array (Doc.Inline DocInline)) : Array (Doc.Inline DocInline) :=
+  match (xs[0]? : Option (Doc.Inline DocInline)) with
+  | some (.text s) =>
+    let s' := s.trimAsciiStart.copy
+    if s'.isEmpty then trimInlinesStart (xs.extract 1) else #[.text s'] ++ xs.extract 1
+  | some (.linebreak _) => trimInlinesStart (xs.extract 1)
+  | some (.concat ys) => #[.concat (trimInlinesStart ys)] ++ xs.extract 1
+  | _ => xs
+
 mutual
 
 /-- Renders block content. -/
 partial def blockToHtml (funName : String) : Doc.Block DocInline DocBlock → VersoM (Array Html)
-  | .para xs => return #[elem "p" (← inlinesToHtml funName false xs)]
+  | .para xs =>
+    return #[elem "p" (← inlinesToHtml funName false (trimInlinesStart (trimInlinesEnd xs)))]
   | .code s => return #[elem "pre" #[elem "code" (← autoLinkInline #[s])]]
   | .ul items => do
     let lis ← items.mapM fun item => return elem "li" (← blocksToHtml funName item.contents)
