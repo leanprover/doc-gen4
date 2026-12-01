@@ -127,6 +127,10 @@ structure SiteContext where
   Defaults to producing no extra HTML.
   -/
   declarationDecorator : DeclarationDecoratorFn := defaultDeclarationDecorator
+  /--
+  How Verso docstrings are rendered. Set from the `DOCGEN_VERSO_RENDER` environment variable.
+  -/
+  versoRenderMode : VersoRenderMode := .markdown
 
 /--
 The writable state used in the `HtmlM` monad for HTML templating.
@@ -193,6 +197,7 @@ def getCurrentName : BaseHtmlM (Option Name) := do return (← read).currentName
 def getResult : HtmlM AnalyzerResult := do return (← read).result
 def getSourceUrl (module : Name) (range : Option DeclarationRange): HtmlM String := do return (← read).sourceLinker module range
 def getDeclarationDecorator : HtmlM DeclarationDecoratorFn := do return (← read).declarationDecorator
+def getVersoRenderMode : HtmlM VersoRenderMode := do return (← read).versoRenderMode
 
 /--
 If a template is meant to be extended because it for example only provides the

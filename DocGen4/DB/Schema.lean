@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: David Thrane Christiansen
 -/
 import DocGen4.RenderedCode
+import DocGen4.LoweredDocString
 import SQLite
 
 /-!
@@ -63,7 +64,11 @@ def serializedCodeTypeDefs : String :=
   inductiveRepr![
     SortFormer,
     RenderedCode.Tag,
-    TaggedText
+    TaggedText,
+    DocGen4.Hl,
+    DocGen4.DocInline,
+    DocGen4.DocBlock,
+    DocGen4.LoweredDocString
   ]
 
 /--
@@ -195,6 +200,17 @@ CREATE TABLE IF NOT EXISTS module_docs_markdown (
 -- TODO: Add module_docs_verso table for Lean.VersoModuleDocs.Snippet
 
 CREATE TABLE IF NOT EXISTS declaration_verso_docstrings (
+  module_name TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  content BLOB NOT NULL,
+  PRIMARY KEY (module_name, position),
+  FOREIGN KEY (module_name) REFERENCES modules(name) ON DELETE CASCADE
+);
+
+-- Verso docstrings with their custom elements lowered to doc-gen4's closed vocabulary
+-- (`DocGen4.LoweredDocString`), for native rendering. The raw form above is kept for other
+-- consumers.
+CREATE TABLE IF NOT EXISTS declaration_verso_docstrings_lowered (
   module_name TEXT NOT NULL,
   position INTEGER NOT NULL,
   content BLOB NOT NULL,

@@ -105,6 +105,7 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
   FS.createDirAll <| basePath baseConfig.buildDir
   FS.createDirAll <| declarationsBasePath baseConfig.buildDir
 
+  let versoRenderMode ← versoRenderMode
   let chunkSize := if targetModules.size > 20 then targetModules.size / 20 else 1
   -- Spawn about 20 tasks
   let mut tasks := #[]
@@ -130,6 +131,7 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
           sourceLinker := (sourceLinker?.getD SourceLinker.sourceLinker) none
           refsMap := Std.HashMap.emptyWithCapacity baseConfig.refs.size |>.insertMany (baseConfig.refs.iter.map fun x => (x.citekey, x))
           declarationDecorator := declarationDecorator?.getD defaultDeclarationDecorator
+          versoRenderMode
         }
 
         -- path: 'basePath/module/components/till/last.html'
@@ -171,6 +173,7 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
         outputs := outputs.push path
         jsonModules := jsonModules.push jsonMod
     | .error e => throw e
+  reportUnknownDocElements
   return (outputs, jsonModules)
 
 def getSimpleBaseContext (buildDir : System.FilePath) (hierarchy : Hierarchy) :
