@@ -186,7 +186,7 @@ def getSimpleBaseContext (buildDir : System.FilePath) (hierarchy : Hierarchy) :
     | .ok (refs : Array BibItem) =>
       -- Optional interproject linking: documentation sites for this project's dependencies plus
       -- the set of module namespaces that are local to this project. Modules outside
-      -- `localModuleRoots` are treated as external — their pages are not generated and references
+      -- `localModuleRoots` are treated as external: their pages are not generated and references
       -- to them use a per-root URL from `depsDocsUrls`, falling back to `depsDocsUrl?`.
       let depsDocsUrl? ← do
         match ← IO.getEnv "DOCGEN_DEPS_DOCS_URL" with
@@ -217,11 +217,7 @@ def getSimpleBaseContext (buildDir : System.FilePath) (hierarchy : Hierarchy) :
             | [] =>
               throw <| IO.userError s!"Invalid entry '{entry}' in DOCGEN_DEPS_DOCS_URLS; expected ROOT=URL"
           pure mappings
-      let localModuleRoots ← do
-        match ← IO.getEnv "DOCGEN_LOCAL_MODULE_ROOTS" with
-        | some s =>
-          pure <| s.splitOn "," |>.map (·.trimAscii.copy) |>.filter (! ·.isEmpty) |>.map String.toName |>.toArray
-        | none => pure #[]
+      let localModuleRoots ← getLocalModuleRoots
       return {
         buildDir := buildDir
         depthToRoot := 0

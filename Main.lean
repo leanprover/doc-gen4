@@ -116,8 +116,7 @@ def runFromDbCmd (p : Parsed) : IO UInt32 := do
   -- point at the dependency documentation site instead of local pages (see `moduleIsExternal`).
   let missingDocsRoots := targetModulesAll.foldl (init := #[]) fun roots mod =>
     let root := mod.getRoot
-    if !baseConfig.localModuleRoots.isEmpty &&
-        !baseConfig.localModuleRoots.contains root &&
+    if isExternalModule baseConfig.localModuleRoots mod &&
         (baseConfig.depsDocsUrlFor? mod).isNone &&
         !roots.contains root then
       roots.push root
@@ -127,9 +126,7 @@ def runFromDbCmd (p : Parsed) : IO UInt32 := do
     let roots := ", ".intercalate <| missingDocsRoots.toList.map Name.toString
     throw <| IO.userError s!"No dependency documentation URL configured for external module roots: {roots}. Set DOCGEN_DEPS_DOCS_URLS or DOCGEN_DEPS_DOCS_URL."
 
-  let targetModules :=
-    if baseConfig.localModuleRoots.isEmpty then targetModulesAll
-    else targetModulesAll.filter (fun m => baseConfig.localModuleRoots.contains m.getRoot)
+  let targetModules := targetModulesAll.filter (!isExternalModule baseConfig.localModuleRoots ·)
 
   -- Add `references` pseudo-module to hierarchy only when bibliography data exists
   let hierarchy := Hierarchy.fromArray

@@ -8,3 +8,4 @@ import DocGen4.Load
 import DocGen4.Output
 import DocGen4.DB
 import DocGen4.External
+import DocGen4.LocalRoots

@@ -233,6 +233,7 @@ target bibPrepass : FilePath := do
 /--
 The local module roots configured by `DOCGEN_LOCAL_MODULE_ROOTS` (comma-separated). Empty when
 interproject linking is disabled, in which case every module is local.
+Keep in sync with `DocGen4/LocalRoots.lean`, which the lakefile cannot import.
 -/
 def localModuleRoots : IO (Array Lean.Name) := do
   match ← IO.getEnv "DOCGEN_LOCAL_MODULE_ROOTS" with
@@ -392,7 +393,7 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
   -- `externals` loads the roots' environment. The `docInfo` facet builds a local module's olean,
   -- but not an external one's, and a root may be external (an aggregator root outside the local
   -- roots, for example), so build the roots here.
-  let rootArtJobs := Job.mixArray <| ← rootMods.mapM (·.leanArts.fetch)
+  let rootArtJobs := Job.mixArray <| ← rootMods.mapM (·.irArts.fetch)
   -- The source directories of the local libraries, where `externals` checks whether a local module
   -- in the database still exists. Asking whether these roots import it instead would be wrong: a
   -- module can be documented by another root, and sharing the database is legitimate.

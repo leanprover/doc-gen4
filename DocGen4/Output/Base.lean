@@ -6,6 +6,7 @@ Authors: Henrik Böving
 import Lean.Data.Html
 import DocGen4.Process
 import DocGen4.RenderedCode
+import DocGen4.LocalRoots
 
 namespace DocGen4.Output
 
@@ -85,7 +86,7 @@ structure SiteBaseContext where
   /--
   The top-level module namespaces that belong to *this* project, e.g. `#[`TauCeti]`. Set via
   the `DOCGEN_LOCAL_MODULE_ROOTS` environment variable (comma-separated). A module is
-  "external" when this array is non-empty and the module's root is not one of these — its pages
+  "external" when this array is non-empty and the module's root is not one of these: its pages
   are not generated and references to it link to the matching entry in `depsDocsUrls`, or to
   `depsDocsUrl?` as a fallback. Empty (the default) means every module is local, reproducing the
   previous behaviour.
@@ -224,12 +225,8 @@ should be linked to `depsDocsUrl?` instead of documented locally. A module is ex
 when `localModuleRoots` is non-empty (interproject linking enabled) and the module's root
 namespace is not among them.
 -/
-def moduleIsExternal (mod : Name) : BaseHtmlM Bool := do
-  let roots := (← read).localModuleRoots
-  if roots.isEmpty then
-    return false
-  else
-    return !roots.contains mod.getRoot
+def moduleIsExternal (mod : Name) : BaseHtmlM Bool :=
+  return isExternalModule (← read).localModuleRoots mod
 
 /-- The relative on-site path for a module, e.g. `../Foo/Bar.html`. -/
 def moduleOnSitePath (n : Name) : BaseHtmlM String := do
@@ -290,7 +287,7 @@ end Static
 /--
 Returns the doc-gen4 link to a declaration name. When the declaration lives in an external
 dependency module (see `moduleIsExternal`), the link goes to the dependency documentation
-site's `/find` resolver, which looks the declaration up by name — this is robust to the
+site's `/find` resolver, which looks the declaration up by name, so that it is robust to the
 dependency's docs being built from a slightly different revision than the one linked against.
 Otherwise it is a local relative link, as before.
 -/

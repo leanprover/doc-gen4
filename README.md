@@ -98,13 +98,13 @@ generates the dependency's documentation too (often several GB). If the dependen
 publishes its own documentation, you can instead generate pages for *only your own* modules and
 link every reference to the dependency out to its hosted docs, by setting these environment variables:
 
- * `DOCGEN_LOCAL_MODULE_ROOTS` — a comma-separated list of the top-level module namespaces that
+ * `DOCGEN_LOCAL_MODULE_ROOTS`: a comma-separated list of the top-level module namespaces that
    belong to your project, e.g. `MyProject` (or `MyProject,MyProjectTest`). Modules whose root is
    not in this list are treated as *external*: their pages are not generated.
- * `DOCGEN_DEPS_DOCS_URL` — the base URL of the dependency's documentation site, e.g.
+ * `DOCGEN_DEPS_DOCS_URL`: the base URL of the dependency's documentation site, e.g.
    `https://leanprover-community.github.io/mathlib4_docs`. This is the fallback URL for every
    external module root.
- * `DOCGEN_DEPS_DOCS_URLS` — optional comma-separated per-root overrides of the form
+ * `DOCGEN_DEPS_DOCS_URLS`: optional comma-separated per-root overrides of the form
    `Root=URL`, e.g. `Mathlib=https://.../mathlib4_docs,Batteries=https://.../batteries_docs`.
    This lets each dependency link to its own documentation site; list multiple roots separately
    when one dependency owns multiple top-level module namespaces.

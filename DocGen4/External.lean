@@ -5,6 +5,7 @@ Authors: Kim Morrison
 -/
 import DocGen4.DB
 import DocGen4.Load
+import DocGen4.LocalRoots
 
 /-!
 # External Modules
@@ -33,16 +34,6 @@ structure ExternalDecl where
   declarationRange : DeclarationRange
   /-- The docstring, recorded only for projection functions. -/
   doc? : Option String
-
-/--
-Reads the local module roots from `DOCGEN_LOCAL_MODULE_ROOTS` (comma-separated). Empty when the
-variable is unset, which means that every module is local.
--/
-def getLocalModuleRoots : IO (Array Name) := do
-  match ← IO.getEnv "DOCGEN_LOCAL_MODULE_ROOTS" with
-  | some s =>
-    pure <| s.splitOn "," |>.map (·.trimAscii.copy) |>.filter (! ·.isEmpty) |>.map String.toName |>.toArray
-  | none => pure #[]
 
 /-- What is recorded about the external modules, indexed like `env.header.moduleNames`. -/
 structure ExternalInfo where
@@ -132,7 +123,7 @@ def recordExternals (values : DocstringValues) (roots localRoots : Array Name)
     IO Unit := do
   initSearchPath (← findSysroot)
   let env ← envOfImports roots
-  let isExternal (mod : Name) := !localRoots.contains mod.getRoot
+  let isExternal := isExternalModule localRoots
   let config := {
     maxHeartbeats := 0,
     options := Options.empty,
