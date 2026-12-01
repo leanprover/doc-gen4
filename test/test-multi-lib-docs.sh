@@ -94,6 +94,9 @@ theorem projectUsesDeps : depAGreeting = depAGreeting ∧ depBGreeting = depBGre
 
 /-- A declaration whose type uses the fallback documentation site. -/
 def projectString : String := "project"
+
+/-- A declaration whose type mentions an eliminator. Its docstring links `Init/Prelude.lean`. -/
+theorem projectUsesRec : @Nat.rec (fun _ => Nat) Nat.zero (fun _ n => n) Nat.zero = Nat.zero := rfl
 EOF
 
 export LEAN_ABORT_ON_PANIC=1
@@ -331,6 +334,15 @@ check_contains "$local_html" 'https://deps.example/a/find/?pattern=depAGreeting#
 check_contains "$local_html" 'https://deps.example/b/find/?pattern=depBGreeting#doc'
 check_contains "$local_html" 'https://deps.example/fallback/find/?pattern=String#doc'
 check_contains "$local_html" 'https://deps.example/fallback/find/?pattern=And#doc'
+# An eliminator links to its inductive type, which the search index of the dependency site has.
+check_contains "$local_html" 'https://deps.example/fallback/find/?pattern=Nat#doc'
+if grep -Fq 'pattern=Nat.rec' "$local_html"; then
+  echo "FAIL: $local_html links to Nat.rec, which the dependency site cannot find"
+  exit 1
+fi
+echo "OK: $local_html does not link to Nat.rec"
+# A module path in a docstring links to the module's page on the dependency site.
+check_contains "$local_html" 'https://deps.example/fallback/Init/Prelude.html'
 # Tactics from external modules are still listed.
 check_contains "$LOCAL_BUILD/doc/tactics.html" 'simp'
 
