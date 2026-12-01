@@ -114,7 +114,9 @@ def runFromDbCmd (p : Parsed) : IO UInt32 := do
   -- only generate pages for the project's own modules. The excluded (external, e.g. Mathlib)
   -- modules stay in the linking context so references to them still resolve, but their links
   -- point at the dependency documentation site instead of local pages (see `moduleIsExternal`).
-  let missingDocsRoots := targetModulesAll.foldl (init := #[]) fun roots mod =>
+  -- Every module in the database can be linked to (the tactics page, for one, lists the tactics of
+  -- all of them), so each external one needs a documentation URL, not just those of the targets.
+  let missingDocsRoots := linkCtx.moduleNames.foldl (init := #[]) fun roots mod =>
     let root := mod.getRoot
     if isExternalModule baseConfig.localModuleRoots mod &&
         (baseConfig.depsDocsUrlFor? mod).isNone &&

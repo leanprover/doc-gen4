@@ -81,7 +81,10 @@ def collectExternals (isExternal : Name → Bool) : MetaM ExternalInfo := do
     -- defining module had in scope.
     let info : Process.TacticInfo Process.MarkdownDocstring := {
       doc with
-      docString := doc.docString.getD "This tactic has no documentation."
+      -- `findDocString?` returns `none` for a tactic without a docstring of its own, even when it
+      -- has extensions, so those are appended here.
+      docString := doc.docString.getD
+        ("This tactic has no documentation." ++ "\n\n".intercalate ("" :: doc.extensionDocs.toList))
       tags := doc.tags.toArray
       definingModule := mod
     }

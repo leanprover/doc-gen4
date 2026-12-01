@@ -307,7 +307,11 @@ module_facet docInfo (mod) : FilePath := do
   if isExternalModule (← localModuleRoots) mod.name then
     -- An external module is not analyzed, but it may still import local modules (for example, an
     -- aggregator root that imports the whole project), so its imports are visited all the same.
-    return ← depDocJobs.mapM fun _ => return buildDir / "doc-data" / s!"{mod.name}.doc"
+    -- Its own elaboration is part of the trace: `externals` reads its docstrings and tactics, which
+    -- can change without changing the public `.olean` that the traces of its importers include.
+    let artsJob ← mod.elabArts.fetch
+    return ← (depDocJobs.mix artsJob).mapM fun _ =>
+      return buildDir / "doc-data" / s!"{mod.name}.doc"
   let exeJob ← «doc-gen4».fetch
   let bibPrepassJob ← bibPrepass.fetch
   let coreJob ← coreDocs.fetch
@@ -393,14 +397,13 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
   -- `externals` loads the roots' environment. The `docInfo` facet builds a local module's olean,
   -- but not an external one's, and a root may be external (an aggregator root outside the local
   -- roots, for example), so build the roots here.
-  let rootArtJobs := Job.mixArray <| ← rootMods.mapM (·.irArts.fetch)
-  -- The source directories of the local libraries, where `externals` checks whether a local module
-  -- in the database still exists. Asking whether these roots import it instead would be wrong: a
-  -- module can be documented by another root, and sharing the database is legitimate.
+  let rootArtJobs := Job.mixArray <| ← rootMods.mapM (·.elabArts.fetch)
+  -- The source directories of the workspace's libraries, where `externals` checks whether a local
+  -- module in the database still exists. Asking whether these roots import it instead would be
+  -- wrong: a module can be documented by another root, and sharing the database is legitimate. All
+  -- libraries are searched, since a library's globs can include local modules outside its roots.
   let localRoots ← localModuleRoots
-  let localSrcDirs := (← getWorkspace).packages.flatMap (·.leanLibs)
-    |>.filter (·.rootModules.any (!isExternalModule localRoots ·.name))
-    |>.map (·.srcDir.toString)
+  let srcDirs := (← getWorkspace).packages.flatMap (·.leanLibs) |>.map (·.srcDir.toString)
   let buildDir := (← getRootPackage).buildDir
   let basePath := buildDir / "doc"
   let dbPath := buildDir / "api-docs.db"
@@ -445,7 +448,7 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
               proc {
                 cmd := exeFile.toString
                 args := #["externals", "--build", buildDir.toString,
-                  "--srcDirs", ",".intercalate localSrcDirs.toList, "api-docs.db"] ++
+                  "--srcDirs", ",".intercalate srcDirs.toList, "api-docs.db"] ++
                   rootNames.map (·.toString)
                 env := ← getAugmentedEnv
               }
