@@ -54,7 +54,7 @@ def getKind : DocInfo → String
 | inductiveInfo _ => "inductive"
 | structureInfo _ => "structure"
 | classInfo _ => "class"
-| classInductiveInfo _ => "class"
+| classInductiveInfo _ => "class inductive"
 | ctorInfo _ => "ctor" -- TODO: kind ctor support in js
 
 def getType : DocInfo → RenderedCode
@@ -148,6 +148,24 @@ def isProjFn (declName : Name) : MetaM Bool := do
       || (si.parentInfo.any fun pi => pi.projFn == declName)
   | _ => return false
 
+/--
+Returns `true` if `declName` is a structure projection (a field projection or a parent
+projection) that is registered as an instance whose target is a class — most notably the
+auto-generated parent projections of `class ... extends ...`, such as `CommMonoid.toMonoid`.
+
+Such projections are still not rendered as separate declarations (they do not exist in the
+source code), but they are recorded as instances so that they show up in computed instance
+data, e.g. the instance list of the parent class.
+
+The `isClass?` requirement mirrors `InstanceInfo.ofDefinitionInfo`, which needs a class
+target; projections whose instance target is not a class (only declarable through legacy
+escape hatches) keep the plain definition/theorem treatment.
+-/
+def isClassInstanceProjFn (declName : Name) (type : Expr) : MetaM Bool := do
+  if !(← isInstance declName) then
+    return false
+  return (← isClass? type).isSome
+
 def isBlackListed (declName : Name) : MetaM Bool := do
   -- Don't blacklist projection functions - we need them for structure field references
   if ← isProjFn declName then
@@ -173,7 +191,11 @@ def ofConstant : (Name × ConstantInfo) → AnalyzeM (Option DocInfo) :=
   | ConstantInfo.thmInfo i =>
     let info ← TheoremInfo.ofTheoremVal i
     if ← isProjFn i.name then
-      return some <| theoremInfo { info with render := false }
+      if ← isClassInstanceProjFn i.name i.type then
+        let info ← InstanceInfo.ofTheoremVal i
+        return some <| instanceInfo { info with render := false }
+      else
+        return some <| theoremInfo { info with render := false }
     else if ← isInstance i.name then
       let info ← InstanceInfo.ofTheoremVal i
       return some <| instanceInfo info
@@ -182,8 +204,12 @@ def ofConstant : (Name × ConstantInfo) → AnalyzeM (Option DocInfo) :=
   | ConstantInfo.opaqueInfo i => return some <| opaqueInfo (← OpaqueInfo.ofOpaqueVal i)
   | ConstantInfo.defnInfo i =>
     if ← isProjFn i.name then
-      let info ← DefinitionInfo.ofDefinitionVal i
-      return some <| definitionInfo { info with render := false }
+      if ← isClassInstanceProjFn i.name i.type then
+        let info ← InstanceInfo.ofDefinitionVal i
+        return some <| instanceInfo { info with render := false }
+      else
+        let info ← DefinitionInfo.ofDefinitionVal i
+        return some <| definitionInfo { info with render := false }
     else if ← isInstance i.name then
       let info ← InstanceInfo.ofDefinitionVal i
       return some <| instanceInfo info
@@ -213,7 +239,7 @@ def getKindDescription : DocInfo → String
 | theoremInfo _ => "theorem"
 | opaqueInfo i =>
   match i.definitionSafety with
-  | DefinitionSafety.safe => "opaque"
+  | DefinitionSafety.safe => "unsafe opaque"
   | DefinitionSafety.unsafe => "unsafe opaque"
   | DefinitionSafety.partial => "partial def"
 | definitionInfo i => Id.run do
