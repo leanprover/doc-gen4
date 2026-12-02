@@ -54,7 +54,7 @@ def getKind : DocInfo → String
 | inductiveInfo _ => "inductive"
 | structureInfo _ => "structure"
 | classInfo _ => "class"
-| classInductiveInfo _ => "class inductive"
+| classInductiveInfo _ => "class"
 | ctorInfo _ => "ctor" -- TODO: kind ctor support in js
 
 def getType : DocInfo → RenderedCode
