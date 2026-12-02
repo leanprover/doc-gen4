@@ -239,7 +239,7 @@ def getKindDescription : DocInfo → String
 | theoremInfo _ => "theorem"
 | opaqueInfo i =>
   match i.definitionSafety with
-  | DefinitionSafety.safe => "unsafe opaque"
+  | DefinitionSafety.safe => "opaque"
   | DefinitionSafety.unsafe => "unsafe opaque"
   | DefinitionSafety.partial => "partial def"
 | definitionInfo i => Id.run do
