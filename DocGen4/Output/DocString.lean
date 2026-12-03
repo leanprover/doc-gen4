@@ -137,6 +137,7 @@ def textToPlaintext (t : MD4Lean.Text) : String :=
   | .latexMath ss => String.join ss.toList
   | .latexMathDisplay ss => String.join ss.toList
   | .wikiLink _ ts => textsToPlaintext ts
+  | .html _ => ""
 termination_by sizeOf t
 
 /-- Extract plain text from an array of `MD4Lean.Text`. -/
@@ -209,6 +210,7 @@ partial def renderText (t : MD4Lean.Text) (funName : String) (inLink : Bool := f
   | .br _ => return #[html%{<br/>}]
   | .softbr _ => return #[Html.raw "\n"]
   | .entity s => return #[Html.raw s]
+  | .html s => return #[Html.raw s]
   | .em ts =>
     let inner ← renderTexts ts funName inLink
     return #[.element "em" #[] inner]
