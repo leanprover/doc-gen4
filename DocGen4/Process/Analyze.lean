@@ -157,7 +157,7 @@ Converts a snippet of a Verso module docstring to a module docstring, with its M
 Lean core) and its lowered form for native rendering. If the snippet can't be rendered to Markdown,
 prints a warning and returns `none`. If it can't be lowered, it is rendered from its Markdown.
 -/
-def versoSnippetToModuleMember (module : Name) (snippet : VersoModuleDocs.Snippet) :
+def versoSnippetToModuleMember (module : Name) (index : Nat) (snippet : VersoModuleDocs.Snippet) :
     MetaM (Option ModuleMember) := do
   let pos := snippet.declarationRange.pos
   let env ← getEnv
@@ -168,8 +168,9 @@ def versoSnippetToModuleMember (module : Name) (snippet : VersoModuleDocs.Snippe
       IO.println s!"WARNING: Failed to render module docstring in {module} at {pos.line}:{pos.column}: {e}"
       return none
   let some doc ← markdown? | return none
+  let deferred := deferredChecksFor env module (.moduleDoc index)
   let lowered? ←
-    tryCatchRuntimeEx (some <$> lowerModuleDocSnippet snippet) fun e => do
+    tryCatchRuntimeEx (some <$> lowerModuleDocSnippet snippet deferred) fun e => do
       IO.println s!"WARNING: Failed to lower module docstring in {module} at {pos.line}:{pos.column}, using its Markdown: {← e.toMessageData.toString}"
       return none
   return some <| .modDoc { doc, declarationRange := snippet.declarationRange } lowered?
@@ -179,7 +180,9 @@ def getAllModuleDocs (relevantModules : Array Name) : MetaM (Std.HashMap Name Mo
   let mut res := Std.HashMap.emptyWithCapacity relevantModules.size
   for module in relevantModules do
     let markdownModDocs := getModuleDoc? env module |>.getD #[] |>.map (.modDoc ·)
-    let versoModDocs ← getVersoModuleDoc? env module |>.getD #[] |>.filterMapM (versoSnippetToModuleMember module ·)
+    -- A snippet's index among its module's snippets identifies its deferred checks.
+    let versoModDocs ← getVersoModuleDoc? env module |>.getD #[] |>.zipIdx |>.filterMapM
+      fun (snippet, i) => versoSnippetToModuleMember module i snippet
     -- This concatenation is OK for two reasons:
     -- * Verso and Markdown module docs can't occur in the same module
     -- * `process` later sorts module docs by their source position

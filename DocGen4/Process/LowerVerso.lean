@@ -22,6 +22,12 @@ Elements whose type has no handler keep their fallback content and are recorded 
 `LoweredDocString.unknownTypes`. If such a type has a core Markdown renderer, the docstring is marked
 `preferMarkdown`, so that the HTML phase uses the stored Markdown instead of losing that renderer's
 output.
+
+A reference that couldn't be checked when the docstring was elaborated, such as a forward reference
+`{name (scope := "Some.Module")}`Foo.bar``, is stored as a deferred check (`Lean.Doc.DeferredCheck`)
+and appears in the docstring as `ElabInline.deferred index`. By the time doc-gen4 runs, the whole
+environment is available, so a deferred name check whose name now resolves is lowered exactly like
+a `{name}` reference. Other deferred elements keep their fallback content.
 -/
 
 namespace DocGen4.Process
@@ -185,6 +191,11 @@ def builtinBlockLowerings : NameMap BlockLowering :=
 structure Lowerings where
   inline : NameMap InlineLowering := builtinInlineLowerings
   block : NameMap BlockLowering := builtinBlockLowerings
+  /--
+  The deferred checks recorded for the docstring being lowered, which `ElabInline.deferred index`
+  refers to by their `index`.
+  -/
+  deferred : Array DeferredCheck := #[]
 
 /-- Accumulated information about a docstring being lowered. -/
 structure LowerState where
@@ -204,6 +215,37 @@ def recordUnknown (typeName : Name) (isBlock : Bool) : LowerM Unit := do
     unknownTypes := s.unknownTypes.insert typeName
     preferMarkdown := s.preferMarkdown || hasMd
   }
+
+/--
+Resolves the name of a deferred `{name}` check in the scope (namespace, open declarations and
+options) of the reference site, as the deferred-check linter does. Returns `none` if the check is not
+a name check or the name doesn't resolve to exactly one constant.
+-/
+def resolveDeferredName (c : DeferredCheck) : MetaM (Option Name) := do
+  let some ⟨name⟩ := c.check.get? PostponedName | return none
+  withLoweringFallback none do
+    withTheReader Core.Context
+        (fun ctx => { ctx.setOptions c.options with
+          currNamespace := c.currNamespace, openDecls := c.openDecls }) do
+      -- `resolveGlobalConstNoOverload` doesn't realize reserved names, so lowering never modifies
+      -- the environment.
+      return some (← resolveGlobalConstNoOverload (mkIdent name))
+
+/--
+The deferred checks recorded for the docstring at `site` in the imported module `module`, which
+`ElabInline.deferred` elements of that docstring refer to.
+-/
+def deferredChecksFor (env : Environment) (module : Name) (site : DeferredCheckSite) :
+    Array DeferredCheck := Id.run do
+  let some idx := env.getModuleIdx? module | return #[]
+  return deferredCheckExt.getModuleEntries env idx |>.filter (·.site == site)
+
+/-- Lowers the deferred element with the given index, if its check now succeeds. -/
+def lowerDeferredInline (index : Nat) (content : Array (Doc.Inline DocInline)) :
+    LowerM (Option (Doc.Inline DocInline)) := do
+  let some c := (← read).deferred.find? (·.index == index) | return none
+  let some name ← resolveDeferredName c | return none
+  return some (.other (.declRef name (← signatureString name)) content)
 
 /-- Collapses lowered nodes into one. -/
 private def oneInline : Array (Doc.Inline DocInline) → Doc.Inline DocInline
@@ -226,8 +268,11 @@ partial def lowerInline : Doc.Inline ElabInline → LowerM (Doc.Inline DocInline
   | .footnote name xs => .footnote name <$> xs.mapM lowerInline
   | .image alt url => pure (.image alt url)
   | .concat xs => .concat <$> xs.mapM lowerInline
-  -- Deferred checks are not resolved yet, so they use their fallback content.
-  | .other (.deferred _) xs => .concat <$> xs.mapM lowerInline
+  -- Deferred checks that now succeed are lowered like the element they stand for. The others use
+  -- their fallback content.
+  | .other (.deferred index) xs => do
+    let content ← xs.mapM lowerInline
+    return (← lowerDeferredInline index content).getD (.concat content)
   | .other (.custom val) xs => do
     let content ← xs.mapM lowerInline
     let fallback := .other (.unknown val.typeName) content
@@ -271,11 +316,18 @@ partial def lowerPart (p : Doc.Part ElabInline ElabBlock Empty) :
     subParts := ← p.subParts.mapM lowerPart
   }
 
-/-- Lowers a Verso docstring. -/
-def lowerVersoDocString (v : VersoDocString) (lowerings : Lowerings := {}) :
+/--
+Lowers a Verso docstring. `deferred` are the deferred checks recorded for it, and `extraText` is
+text appended to it from other docstrings (such as tactic extensions), whose deferred elements
+can't be resolved because their checks belong to those other docstrings.
+-/
+def lowerVersoDocString (v : VersoDocString) (deferred : Array DeferredCheck := #[])
+    (extraText : Array (Doc.Block ElabInline ElabBlock) := #[]) (lowerings : Lowerings := {}) :
     MetaM LoweredDocString := do
   let act : LowerM _ := do
-    return (← v.text.mapM lowerBlock, ← v.subsections.mapM lowerPart)
+    let text ← withReader ({ · with deferred }) <| v.text.mapM lowerBlock
+    let extra ← extraText.mapM lowerBlock
+    return (text ++ extra, ← withReader ({ · with deferred }) <| v.subsections.mapM lowerPart)
   let ((text, subsections), st) ← (act.run lowerings).run {}
   return {
     text, subsections
@@ -286,8 +338,9 @@ def lowerVersoDocString (v : VersoDocString) (lowerings : Lowerings := {}) :
 /--
 Lowers a snippet of a Verso module docstring. Its sections keep their absolute nesting levels.
 -/
-def lowerModuleDocSnippet (snippet : VersoModuleDocs.Snippet) (lowerings : Lowerings := {}) :
-    MetaM LoweredModuleDoc := do
+def lowerModuleDocSnippet (snippet : VersoModuleDocs.Snippet) (deferred : Array DeferredCheck := #[])
+    (lowerings : Lowerings := {}) : MetaM LoweredModuleDoc := do
+  let lowerings := { lowerings with deferred }
   let act : LowerM _ := do
     let text ← snippet.text.mapM lowerBlock
     let sections ← snippet.sections.mapM fun (level, _, part) => return (level, ← lowerPart part)

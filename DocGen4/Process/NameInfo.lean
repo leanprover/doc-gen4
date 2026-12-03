@@ -82,9 +82,13 @@ def getDocString? (name : Name) : MetaM (Option DocString) := do
   | some (.inr verso) =>
     let exts := getTacticExtensionText env name |>.map (#[·]) |>.getD #[]
     let spellings := getRecommendedSpellingText env name |>.map (#[·]) |>.getD #[]
+    let deferred :=
+      if let some modIdx := env.getModuleIdxFor? name then
+        deferredChecksFor env env.header.moduleNames[modIdx]! (.decl name)
+      else #[]
+    let lowered ← lowerVersoDocString verso deferred (extraText := exts ++ spellings)
     let verso := { verso with text := verso.text ++ exts ++ spellings }
     let markdown ← versoDocToMarkdown env verso
-    let lowered ← lowerVersoDocString verso
     return some <| .inr { raw? := some verso, lowered? := some lowered, markdown }
   | some (.inl _) =>
     return (·.map .inl) (← Lean.findDocString? env name)
