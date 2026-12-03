@@ -70,6 +70,7 @@ def htmlOutputSetup (config : SiteBaseContext) (tacticInfo : Array (Process.Tact
     ("mathjax-config.js", mathjaxConfigJs),
     ("instances.js", instancesJs),
     ("importedBy.js", importedByJs),
+    ("link-hovers.js", linkHoversJs),
     ("index.html", indexHtml),
     ("foundational_types.html", foundationalTypesHtml),
     ("404.html", notFoundHtml),
@@ -105,6 +106,10 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
   FS.createDirAll <| basePath baseConfig.buildDir
   FS.createDirAll <| declarationsBasePath baseConfig.buildDir
 
+  let versoRenderMode ← versoRenderMode
+  -- Loaded once and shared by the tasks below, since a signature can be linked from any module.
+  let linkSignatures ←
+    if baseConfig.linkHoverMode == .inline then loadLinkSignatures dbPath else pure {}
   let chunkSize := if targetModules.size > 20 then targetModules.size / 20 else 1
   -- Spawn about 20 tasks
   let mut tasks := #[]
@@ -130,6 +135,8 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
           sourceLinker := (sourceLinker?.getD SourceLinker.sourceLinker) none
           refsMap := Std.HashMap.emptyWithCapacity baseConfig.refs.size |>.insertMany (baseConfig.refs.iter.map fun x => (x.citekey, x))
           declarationDecorator := declarationDecorator?.getD defaultDeclarationDecorator
+          versoRenderMode
+          linkSignatures
         }
 
         -- path: 'basePath/module/components/till/last.html'
@@ -171,6 +178,7 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
         outputs := outputs.push path
         jsonModules := jsonModules.push jsonMod
     | .error e => throw e
+  reportUnknownDocElements
   return (outputs, jsonModules)
 
 def getSimpleBaseContext (buildDir : System.FilePath) (hierarchy : Hierarchy) :
@@ -184,12 +192,52 @@ def getSimpleBaseContext (buildDir : System.FilePath) (hierarchy : Hierarchy) :
     | .error err =>
       throw <| IO.userError s!"Failed to parse 'references.json': {err}"
     | .ok (refs : Array BibItem) =>
+      -- Optional interproject linking: documentation sites for this project's dependencies plus
+      -- the set of module namespaces that are local to this project. Modules outside
+      -- `localModuleRoots` are treated as external: their pages are not generated and references
+      -- to them use a per-root URL from `depsDocsUrls`, falling back to `depsDocsUrl?`. The URLs
+      -- are read only when interproject linking is enabled, so that they cannot affect a build that
+      -- does not use them.
+      let localModuleRoots ← getLocalModuleRoots
+      let depsDocsUrl? ← if localModuleRoots.isEmpty then pure none else do
+        match ← IO.getEnv "DOCGEN_DEPS_DOCS_URL" with
+        | some url =>
+          let u := url.trimAscii.copy
+          if u.isEmpty then pure none else pure (some u)
+        | none => pure none
+      let depsDocsUrls ← if localModuleRoots.isEmpty then pure #[] else do
+        match ← IO.getEnv "DOCGEN_DEPS_DOCS_URLS" with
+        | none => pure #[]
+        | some value =>
+          let mut mappings : Array (Name × String) := #[]
+          for rawEntry in value.splitOn "," do
+            let entry := rawEntry.trimAscii.copy
+            if entry.isEmpty then continue
+            match entry.splitOn "=" with
+            | rootString :: urlParts =>
+              let rootString := rootString.trimAscii.copy
+              let url := "=".intercalate urlParts |>.trimAscii.copy
+              let root := rootString.toName
+              if rootString.isEmpty || root.isAnonymous || root != root.getRoot then
+                throw <| IO.userError s!"Invalid module root '{rootString}' in DOCGEN_DEPS_DOCS_URLS"
+              if url.isEmpty then
+                throw <| IO.userError s!"Missing documentation URL for module root '{rootString}' in DOCGEN_DEPS_DOCS_URLS"
+              if mappings.any (fun (existingRoot, _) => existingRoot == root) then
+                throw <| IO.userError s!"Duplicate module root '{rootString}' in DOCGEN_DEPS_DOCS_URLS"
+              mappings := mappings.push (root, url)
+            | [] =>
+              throw <| IO.userError s!"Invalid entry '{entry}' in DOCGEN_DEPS_DOCS_URLS; expected ROOT=URL"
+          pure mappings
       return {
         buildDir := buildDir
         depthToRoot := 0
         currentName := none
         hierarchy := hierarchy
         refs := refs
+        depsDocsUrl?
+        depsDocsUrls
+        localModuleRoots
+        linkHoverMode := ← linkHoverMode
       }
 
 def htmlOutputIndex (baseConfig : SiteBaseContext) (modules : Array JsonModule) (tacticInfo : Array (Process.TacticInfo Html)) : IO Unit := do
@@ -207,6 +255,8 @@ def htmlOutputIndex (baseConfig : SiteBaseContext) (modules : Array JsonModule) 
       -- Extract module name from filename: "declaration-data-Foo.Bar.bmp" -> "Foo.Bar"
       let modName := entry.fileName.drop "declaration-data-".length |>.dropEnd ".bmp".length |>.toString
       if freshModuleNames.contains modName then continue
+      -- Left over from a build in which the module was local: it is external now.
+      if isExternalModule baseConfig.localModuleRoots modName.toName then continue
       let fileContent ← FS.readFile entry.path
       match Json.parse fileContent with
       | .error err =>
@@ -314,8 +364,10 @@ where subsequent builds include HTML modules from previous builds.
 -/
 def updateNavbarFromDisk (buildDir : System.FilePath) : IO Unit := do
   let docDir := basePath buildDir
-  -- Scan for all existing module HTML files
-  let existingModules ← scanModuleHtmlFiles docDir
+  -- Scan for all existing module HTML files, except those left over from a build in which the
+  -- module was local, if it is external now
+  let localRoots ← getLocalModuleRoots
+  let existingModules := (← scanModuleHtmlFiles docDir).filter (!isExternalModule localRoots ·)
   -- Load references for base context
   let contents ← FS.readFile (declarationsBasePath buildDir / "references.json") <|> (pure "[]")
   let refs : Array BibItem ← match Json.parse contents with

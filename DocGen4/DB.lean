@@ -7,6 +7,7 @@ import DocGen4.RenderedCode
 import SQLite
 import DocGen4.Helpers
 import DocGen4.DB.VersoDocString
+import DocGen4.DB.LoweredDocString
 import DocGen4.DB.Schema
 import DocGen4.DB.Read
 
@@ -63,6 +64,7 @@ structure WriteDB where
   saveMarkdownDocstring (modName : String) (position : Int64) (text : String) : IO Unit
   saveModuleDoc (modName : String) (position : Int64) (text : String) : IO Unit
   saveVersoDocstring (modName : String) (position : Int64) (text : Lean.VersoDocString) : IO Unit
+  saveLoweredDocstring (modName : String) (position : Int64) (doc : LoweredDocString) : IO Unit
   saveDeclarationRange (modName : String) (position : Int64) (declRange : Lean.DeclarationRange) : IO Unit
   saveInfo (modName : String) (position : Int64) (kind : String) (info : Process.Info) : IO Unit
   saveAxiom (modName : String) (position : Int64) (isUnsafe : Bool) : IO Unit
@@ -86,15 +88,16 @@ structure WriteDB where
   /-- Save a tactic defined in this module -/
   saveTactic (modName : String) (tactic : Process.TacticInfo Process.MarkdownDocstring) : IO Unit
 
-def WriteDB.saveDocstring (db : WriteDB) (modName : String) (position : Int64) (text : String ⊕ (Lean.VersoDocString × String)) : IO Unit :=
+def WriteDB.saveDocstring (db : WriteDB) (modName : String) (position : Int64) (text : DocString) : IO Unit :=
   match text with
   | .inl md => db.saveMarkdownDocstring modName position md
-  | .inr (v, md) => do
-    -- Save the pre-rendered Markdown alongside the Verso structure; the Markdown is used for
-    -- rendering (which requires no `Environment`) while the structure is preserved for future
-    -- native Verso rendering.
-    db.saveVersoDocstring modName position v
-    db.saveMarkdownDocstring modName position md
+  | .inr v => do
+    -- Save the pre-rendered Markdown and the lowered form alongside the raw Verso structure. The
+    -- Markdown is used for search and for Markdown rendering, the lowered form for native rendering
+    -- (neither requires an `Environment`), and the raw structure is kept for other consumers.
+    if let some raw := v.raw? then db.saveVersoDocstring modName position raw
+    if let some lowered := v.lowered? then db.saveLoweredDocstring modName position lowered
+    db.saveMarkdownDocstring modName position v.markdown
 
 instance : Coe WriteDB SQLite where
   coe := WriteDB.sqlite
@@ -136,6 +139,7 @@ private structure WriteStmts where
   saveMarkdownDocstringStmt : SQLite.Stmt
   saveModuleDocStmt : SQLite.Stmt
   saveVersoDocstringStmt : SQLite.Stmt
+  saveLoweredDocstringStmt : SQLite.Stmt
   saveDeclarationRangeStmt : SQLite.Stmt
   saveInfoStmt : SQLite.Stmt
   saveArgStmt : SQLite.Stmt
@@ -169,6 +173,7 @@ private def WriteStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO
     saveMarkdownDocstringStmt := ← sqlite.prepare "INSERT INTO declaration_markdown_docstrings (module_name, position, text) VALUES (?, ?, ?)"
     saveModuleDocStmt := ← sqlite.prepare "INSERT INTO module_docs_markdown (module_name, position, text) VALUES (?, ?, ?)"
     saveVersoDocstringStmt := ← sqlite.prepare "INSERT INTO declaration_verso_docstrings (module_name, position, content) VALUES (?, ?, ?)"
+    saveLoweredDocstringStmt := ← sqlite.prepare "INSERT INTO declaration_verso_docstrings_lowered (module_name, position, content) VALUES (?, ?, ?)"
     saveDeclarationRangeStmt := ← sqlite.prepare
       "INSERT INTO declaration_ranges (module_name, position, start_line, start_column, start_utf16, end_line, end_column, end_utf16) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     saveInfoStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render) VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -228,6 +233,21 @@ private def WriteStmts.saveVersoDocstring (s : WriteStmts) (modName : String) (p
     s.saveVersoDocstringStmt.bind 3 text
     run s.saveVersoDocstringStmt
 
+private def WriteStmts.saveLoweredDocstring (s : WriteStmts) (modName : String) (position : Int64) (doc : LoweredDocString) : IO Unit :=
+  withDbContext "write:insert:declaration_verso_docstrings_lowered" do
+    s.saveLoweredDocstringStmt.bind 1 modName
+    s.saveLoweredDocstringStmt.bind 2 position
+    s.saveLoweredDocstringStmt.bind 3 doc
+    run s.saveLoweredDocstringStmt
+
+private def WriteStmts.saveDocString (s : WriteStmts) (modName : String) (position : Int64) : Option DocString → IO Unit
+  | some (.inl md) => s.saveMarkdownDocstring modName position md
+  | some (.inr v) => do
+    if let some raw := v.raw? then s.saveVersoDocstring modName position raw
+    if let some lowered := v.lowered? then s.saveLoweredDocstring modName position lowered
+    s.saveMarkdownDocstring modName position v.markdown
+  | none => pure ()
+
 private def WriteStmts.saveDeclarationRange (s : WriteStmts) (modName : String) (position : Int64) (declRange : Lean.DeclarationRange) : IO Unit := withDbContext "write:insert:declaration_ranges" do
   s.saveDeclarationRangeStmt.bind 1 modName
   s.saveDeclarationRangeStmt.bind 2 position
@@ -248,12 +268,7 @@ private def WriteStmts.saveInfo (s : WriteStmts) (modName : String) (position : 
   s.saveInfoStmt.bind 6 info.sorried
   s.saveInfoStmt.bind 7 info.render
   run s.saveInfoStmt
-  match info.doc with
-  | some (.inl md) => s.saveMarkdownDocstring modName position md
-  | some (.inr (v, md)) => do
-    s.saveVersoDocstring modName position v
-    s.saveMarkdownDocstring modName position md
-  | none => pure ()
+  s.saveDocString modName position info.doc
   for h : j in 0...info.args.size do
     let arg := info.args[j]
     withDbContext "write:insert:declaration_args" do
@@ -347,12 +362,7 @@ private def WriteStmts.saveStructureConstructor (s : WriteStmts) (modName : Stri
   s.saveStructureConstructorStmt.bind 4 info.name.toString
   s.saveStructureConstructorStmt.bind 5 info.type
   run s.saveStructureConstructorStmt
-  match info.doc with
-  | some (.inl md) => s.saveMarkdownDocstring modName ctorPos md
-  | some (.inr (v, md)) => do
-    s.saveVersoDocstring modName ctorPos v
-    s.saveMarkdownDocstring modName ctorPos md
-  | none => pure ()
+  s.saveDocString modName ctorPos info.doc
 
 private def WriteStmts.saveStructureParent (s : WriteStmts) (modName : String) (position : Int64) (sequence : Int32) (projectionFn : String) (type : RenderedCode) : IO Unit := withDbContext "write:insert:structure_parents" do
   s.saveStructureParentStmt.bind 1 modName
@@ -420,6 +430,7 @@ def ensureWriteDb (values : DocstringValues) (dbFile : System.FilePath) : IO Wri
     saveMarkdownDocstring modName position text := writeMutex.atomically do (← get).saveMarkdownDocstring modName position text
     saveModuleDoc modName position text := writeMutex.atomically do (← get).saveModuleDoc modName position text
     saveVersoDocstring modName position text := writeMutex.atomically do (← get).saveVersoDocstring modName position text
+    saveLoweredDocstring modName position doc := writeMutex.atomically do (← get).saveLoweredDocstring modName position doc
     saveDeclarationRange modName position declRange := writeMutex.atomically do (← get).saveDeclarationRange modName position declRange
     saveInfo modName position kind info := writeMutex.atomically do (← get).saveInfo modName position kind info
     saveAxiom modName position isUnsafe := writeMutex.atomically do (← get).saveAxiom modName position isUnsafe
@@ -485,6 +496,42 @@ structure LinkingContext where
   moduleNames : Array Name
   sourceUrls : Std.HashMap Name String
   name2ModIdx : Std.HashMap Name ModuleIdx
+
+/--
+Loads the plain-text signature of every declaration in the database, for the hover titles of links
+in signatures (`DOCGEN_LINK_HOVERS=inline`).
+
+A documented declaration's signature is assembled from its name, its binders and its type, so it
+reads like the declaration's header on its own page. An external declaration (see
+`recordExternals`) has no binders or type in the database: its row's `type` holds its whole
+signature as plain text instead, when the externals were recorded with inline hovers, and is empty
+otherwise, in which case the declaration gets no title.
+-/
+def loadLinkSignatures (dbFile : System.FilePath) : IO (Std.HashMap Name String) := do
+  let sqlite ← SQLite.openWith dbFile .readonly (busyTimeoutMs := 1800000)
+  -- The binders of every declaration, in order, keyed by its row.
+  let mut binders : Std.HashMap (String × Int64) (Array String) := {}
+  let argsStmt ← sqlite.prepare
+    "SELECT module_name, position, binder FROM declaration_args ORDER BY module_name, position, sequence"
+  while ← argsStmt.step do
+    let key := (← argsStmt.columnText 0, ← argsStmt.columnInt64 1)
+    let binder := (← readRenderedCode (← argsStmt.columnBlob 2)).plaintext
+    binders := binders.alter key fun bs? => some ((bs?.getD #[]).push binder)
+  argsStmt.reset
+  let mut sigs : Std.HashMap Name String := {}
+  let namesStmt ← sqlite.prepare "SELECT module_name, position, kind, name, type FROM name_info"
+  while ← namesStmt.step do
+    let name := (← namesStmt.columnText 3).toName
+    let type := (← readRenderedCode (← namesStmt.columnBlob 4)).plaintext
+    if (← namesStmt.columnText 2) == "external" then
+      unless type.isEmpty do sigs := sigs.insert name type
+    else
+      let key := (← namesStmt.columnText 0, ← namesStmt.columnInt64 1)
+      let args := binders.getD key #[]
+      let sig := " ".intercalate ((name.toString :: args.toList) ++ [":", type])
+      sigs := sigs.insert name sig
+  namesStmt.reset
+  return sigs
 
 /-- Load the linking context from the database. -/
 def ReadDB.loadLinkingContext (db : ReadDB) : IO LinkingContext := do

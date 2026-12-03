@@ -106,6 +106,13 @@ deriving Inhabited, BEq, Repr, ToBinary, FromBinary, Hashable
 
 def RenderedCode.empty : RenderedCode := .append #[]
 
+/-- Plain text, without tags. -/
+def RenderedCode.ofString (s : String) : RenderedCode := Lean.Widget.TaggedText.text s
+
+/-- The text of rendered code, without its tags. -/
+def RenderedCode.plaintext (code : RenderedCode) : String :=
+  Lean.Widget.TaggedText.stripTags (α := RenderedCode.Tag) code
+
 partial def RenderedCode.textLength : RenderedCode → Nat
   | .text s => s.length
   | .tag _ inner => textLength inner

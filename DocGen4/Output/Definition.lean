@@ -1,5 +1,5 @@
 import DocGen4.Output.Template
-import DocGen4.Output.DocString
+import DocGen4.Output.VersoDocString
 import DocGen4.Process
 
 namespace DocGen4

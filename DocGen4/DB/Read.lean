@@ -6,6 +6,7 @@ Authors: David Thrane Christiansen
 import DocGen4.RenderedCode
 import SQLite
 import DocGen4.DB.VersoDocString
+import DocGen4.DB.LoweredDocString
 
 /-!
 # Reading from the Database
@@ -75,6 +76,11 @@ def readRenderedCode (blob : ByteArray) : IO RenderedCode := do
 open Lean SQLite.Blob in
 private structure ReadStmts where
   values : DocstringValues
+  /--
+  Whether to decode lowered Verso docstrings. They are only needed for native rendering, so in
+  Markdown mode they are not decoded, and a stale or undecodable blob can't break the build.
+  -/
+  decodeLowered : Bool
   loadArgsStmt : SQLite.Stmt
   loadAttrsStmt : SQLite.Stmt
   readMdDocstringStmt : SQLite.Stmt
@@ -115,7 +121,10 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
   let loadArgsStmt ← sqlite.prepare "SELECT binder, is_implicit FROM declaration_args WHERE module_name = ? AND position = ? ORDER BY sequence"
   let loadAttrsStmt ← sqlite.prepare "SELECT attr FROM declaration_attrs WHERE module_name = ? AND position = ? ORDER BY sequence"
   let readMdDocstringStmt ← sqlite.prepare "SELECT text FROM declaration_markdown_docstrings WHERE module_name = ? AND position = ?"
-  let readVersoDocstringStmt ← sqlite.prepare "SELECT content FROM declaration_verso_docstrings WHERE module_name = ? AND position = ?"
+  let decodeLowered := (← versoRenderMode) == .native
+  -- The raw `declaration_verso_docstrings` table is not read back: the HTML phase uses the lowered
+  -- form (native rendering) or the Markdown.
+  let readVersoDocstringStmt ← sqlite.prepare "SELECT content FROM declaration_verso_docstrings_lowered WHERE module_name = ? AND position = ?"
   let loadDeclRangeStmt ← sqlite.prepare "SELECT start_line, start_column, start_utf16, end_line, end_column, end_utf16 FROM declaration_ranges WHERE module_name = ? AND position = ?"
   let loadEqnsStmt ← sqlite.prepare "SELECT code FROM definition_equations WHERE module_name = ? AND position = ? ORDER BY sequence"
   let loadInstanceArgsStmt ← sqlite.prepare "SELECT type_name FROM instance_args WHERE module_name = ? AND position = ? ORDER BY sequence"
@@ -138,7 +147,7 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
      LEFT JOIN name_info n ON n.name = f.proj_name \
      LEFT JOIN declaration_markdown_docstrings md \
        ON md.module_name = n.module_name AND md.position = n.position \
-     LEFT JOIN declaration_verso_docstrings v \
+     LEFT JOIN declaration_verso_docstrings_lowered v \
        ON v.module_name = n.module_name AND v.position = n.position \
      LEFT JOIN declaration_ranges dr \
        ON dr.module_name = n.module_name AND dr.position = n.position \
@@ -184,7 +193,7 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
      AND (cr.start_line > pr.start_line OR (cr.start_line = pr.start_line AND cr.start_column >= pr.start_column)) \
      AND (cr.end_line < pr.end_line OR (cr.end_line = pr.end_line AND cr.end_column <= pr.end_column))"
   pure {
-    values, loadArgsStmt, loadAttrsStmt, readMdDocstringStmt, readVersoDocstringStmt,
+    values, decodeLowered, loadArgsStmt, loadAttrsStmt, readMdDocstringStmt, readVersoDocstringStmt,
     loadDeclRangeStmt, loadEqnsStmt, loadInstanceArgsStmt, loadStructureParentsStmt,
     loadFieldArgsStmt, loadFieldsStmt, loadFieldsJoinedStmt, lookupProjStmt, lookupRenderStmt,
     loadStructCtorStmt, loadCtorPosStmt, loadCtorInfoStmt,
@@ -221,7 +230,19 @@ private def ReadStmts.loadAttrs (s : ReadStmts) (moduleName : String) (position 
   return attrs
 
 open Lean SQLite.Blob in
-private def ReadStmts.loadDocstring (s : ReadStmts) (moduleName : String) (position : Int64) : IO (Option (String ⊕ (VersoDocString × String))) := withDbContext "read:docstrings" do
+/--
+Builds a Verso docstring read from the database. The lowered form is only decoded in native
+rendering mode.
+-/
+private def ReadStmts.versoDoc (s : ReadStmts) (md? : Option String) (blob : IO ByteArray) : IO DocString := do
+  -- The writer always stores the pre-rendered Markdown alongside the Verso structure.
+  let some markdown := md?
+    | throw <| IO.userError "Verso docstring without pre-rendered Markdown in database; please rebuild"
+  let lowered? ← if s.decodeLowered then decodeLoweredDocString (← blob) else pure none
+  return .inr { lowered?, markdown }
+
+open Lean SQLite.Blob in
+private def ReadStmts.loadDocstring (s : ReadStmts) (moduleName : String) (position : Int64) : IO (Option DocString) := withDbContext "read:docstrings" do
   let md? ← do
     s.readMdDocstringStmt.bind 1 moduleName
     s.readMdDocstringStmt.bind 2 position
@@ -235,16 +256,9 @@ private def ReadStmts.loadDocstring (s : ReadStmts) (moduleName : String) (posit
   s.readVersoDocstringStmt.bind 1 moduleName
   s.readVersoDocstringStmt.bind 2 position
   if (← s.readVersoDocstringStmt.step) then
-    let blob ← s.readVersoDocstringStmt.columnBlob 0
+    let doc ← s.versoDoc md? (s.readVersoDocstringStmt.columnBlob 0)
     done s.readVersoDocstringStmt
-    have := versoDocStringFromBinary s.values
-    match fromBinary blob with
-    | .ok doc =>
-      -- The writer always stores the pre-rendered Markdown alongside the Verso structure.
-      let some md := md?
-        | throw <| IO.userError "Verso docstring without pre-rendered Markdown in database; please rebuild"
-      return some (.inr (doc, md))
-    | .error e => throw <| IO.userError s!"Failed to deserialize VersoDocString: {e}"
+    return some doc
   done s.readVersoDocstringStmt
   return md?.map .inl
 
@@ -357,7 +371,7 @@ private def ReadStmts.loadStructureFields (s : ReadStmts) (moduleName : String) 
     let typeBlob ← stmt.columnBlob 2
     let type ← readRenderedCode typeBlob
     let isDirect := (← stmt.columnInt64 3) != 0
-    -- Columns 4-14 come from LEFT JOINs on name_info, declaration_markdown_docstrings, declaration_verso_docstrings, declaration_ranges
+    -- Columns 4-14 come from LEFT JOINs on name_info, declaration_markdown_docstrings, declaration_verso_docstrings_lowered, declaration_ranges
     let projFound := (← stmt.columnType 4) != .null
     let (doc, attrs, declRange, render) ← if projFound then do
       let projModName ← stmt.columnText 4
@@ -369,15 +383,7 @@ private def ReadStmts.loadStructureFields (s : ReadStmts) (moduleName : String) 
           else
             pure none
         if (← stmt.columnType 8) != .null then
-          let blob ← stmt.columnBlob 8
-          have := versoDocStringFromBinary s.values
-          match fromBinary blob with
-          | .ok doc =>
-            -- The writer always stores the pre-rendered Markdown alongside the Verso structure.
-            let some md := md?
-              | throw <| IO.userError "Verso docstring without pre-rendered Markdown in database; please rebuild"
-            pure <| some <| Sum.inr (doc, md)
-          | .error e => throw <| IO.userError s!"Failed to deserialize VersoDocString: {e}"
+          some <$> s.versoDoc md? (stmt.columnBlob 8)
         else
           pure <| md?.map Sum.inl
       let declRange ← if (← stmt.columnType 9) != .null then

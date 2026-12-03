@@ -20,6 +20,12 @@ def baseHtmlGenerator (title : String) (site : Array Html) : BaseHtmlM Html := d
       #[html%{<script>{.raw s!"const MODULE_NAME={String.quote module.toString};"}</script>}]
     else
       #[]
+  let root ← getRoot
+  let linkHoverScript : Array Html :=
+    if (← getLinkHoverMode) == .fetch then
+      #[html%{<script type="module" src={s!"{root}link-hovers.js"}></script>}]
+    else
+      #[]
   pure html%{
     <html lang="en">
       <head>
@@ -38,6 +44,7 @@ def baseHtmlGenerator (title : String) (site : Array Html) : BaseHtmlM Html := d
         <script type="module" src={s!"{← getRoot}how-about.js"}></script>
         <script type="module" src={s!"{← getRoot}instances.js"}></script>
         <script type="module" src={s!"{← getRoot}importedBy.js"}></script>
+        {linkHoverScript}
       </head>
 
       <body>
