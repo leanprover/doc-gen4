@@ -8,6 +8,7 @@ import Lean
 import DocGen4.Process.Base
 import DocGen4.Process.Attributes
 import DocGen4.RenderedCode
+import DocGen4.Process.LowerVerso
 
 namespace DocGen4.Process
 open Lean Meta
@@ -69,22 +70,32 @@ where
 
 open Lean.Parser.Tactic.Doc in
 open Lean.Parser.Term.Doc in
-def getDocString? (env : Environment) (name : Name) : IO (Option (String ⊕ (VersoDocString × String))) := do
+/--
+Gets the docstring of a declaration. Verso docstrings are returned in their raw form, lowered for
+native rendering, and rendered to Markdown by Lean core.
+-/
+def getDocString? (name : Name) : MetaM (Option DocString) := do
+  let env ← getEnv
   let name := alternativeOfTactic env name |>.getD name
   match (← findInternalDocString? env name) with
   | none => return none
   | some (.inr verso) =>
     let exts := getTacticExtensionText env name |>.map (#[·]) |>.getD #[]
     let spellings := getRecommendedSpellingText env name |>.map (#[·]) |>.getD #[]
+    let deferred :=
+      if let some modIdx := env.getModuleIdxFor? name then
+        deferredChecksFor env env.header.moduleNames[modIdx]! (.decl name)
+      else #[]
+    let lowered ← lowerVersoDocString verso deferred (extraText := exts ++ spellings)
     let verso := { verso with text := verso.text ++ exts ++ spellings }
-    return some <| .inr (verso, ← versoDocToMarkdown env verso)
+    let markdown ← versoDocToMarkdown env verso
+    return some <| .inr { raw? := some verso, lowered? := some lowered, markdown }
   | some (.inl _) =>
     return (·.map .inl) (← Lean.findDocString? env name)
 
 
 def NameInfo.ofTypedName (n : Name) (t : Expr) : MetaM NameInfo := do
-  let env ← getEnv
-  return { name := n, type := ← prettyPrintTerm t, doc := ← getDocString? env n}
+  return { name := n, type := ← prettyPrintTerm t, doc := ← getDocString? n}
 
 /--
 Pretty prints a `Lean.Parser.Term.bracketedBinder`.
@@ -137,7 +148,7 @@ def Info.ofTypedName (n : Name) (t : Expr) : MetaM Info := do
   -- TODO: Maybe selection range is more relevant? Figure this out in the future
   | some range =>
     return {
-      toNameInfo := { name := n, type, doc := ← getDocString? (← getEnv) n},
+      toNameInfo := { name := n, type, doc := ← getDocString? n},
       args,
       declarationRange := range.range,
       attrs := ← getAllAttributes n

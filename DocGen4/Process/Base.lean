@@ -6,6 +6,7 @@ Authors: Henrik Böving
 
 import Lean
 import DocGen4.RenderedCode
+import DocGen4.LoweredDocString
 
 namespace DocGen4.Process
 open Lean Widget Meta
@@ -40,11 +41,11 @@ structure NameInfo where
   -/
   type : RenderedCode
   /--
-  The doc string of the name if it exists. Verso docstrings are paired with their pre-rendered
-  Markdown form, as rendering requires an `Environment`, which is not available in the pure
-  HTML output phase.
+  The doc string of the name if it exists. Verso docstrings are paired with their lowered form and
+  their pre-rendered Markdown form, as interpreting their custom elements requires an
+  `Environment`, which is not available in the pure HTML output phase.
   -/
-  doc : Option (String ⊕ (VersoDocString × String))
+  doc : Option DocString
   deriving Inhabited
 
 /--

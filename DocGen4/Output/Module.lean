@@ -10,7 +10,7 @@ import DocGen4.Output.Class
 import DocGen4.Output.Definition
 import DocGen4.Output.Instance
 import DocGen4.Output.ClassInductive
-import DocGen4.Output.DocString
+import DocGen4.Output.VersoDocString
 import DocGen4.Process
 
 namespace DocGen4
@@ -117,10 +117,10 @@ def docInfoToHtml (module : Name) (doc : DocInfo) : HtmlM Html := do
 Rendering a module doc string, that is the ones with an ! after the opener
 as HTML.
 -/
-def modDocToHtml (mdoc : ModuleDoc) : HtmlM Html := do
+def modDocToHtml (mdoc : ModuleDoc) (lowered? : Option LoweredModuleDoc := none) : HtmlM Html := do
   pure html%{
     <div class="mod_doc">
-      {← docStringToHtml (.inl mdoc.doc) ""}
+      {← moduleDocToHtml mdoc.doc lowered?}
     </div>
   }
 
@@ -131,7 +131,7 @@ as HTML.
 def moduleMemberToHtml (module : Name) (member : ModuleMember) : HtmlM Html := do
   match member with
   | ModuleMember.docInfo d => docInfoToHtml module d
-  | ModuleMember.modDoc d => modDocToHtml d
+  | ModuleMember.modDoc d lowered? => modDocToHtml d lowered?
 
 def declarationToNavLink (module : Name) : Html :=
   html%{

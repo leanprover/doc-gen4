@@ -27,7 +27,12 @@ Member of a module, either a declaration or some module doc string.
 -/
 inductive ModuleMember where
 | docInfo (info : DocInfo) : ModuleMember
-| modDoc (doc : ModuleDoc) : ModuleMember
+/--
+A module docstring. `doc` holds its Markdown. For a Verso module docstring, `lowered?` holds its
+lowered form for native rendering, if it could be lowered (and, when read from the database, only in
+native rendering mode).
+-/
+| modDoc (doc : ModuleDoc) (lowered? : Option LoweredModuleDoc := none) : ModuleMember
 deriving Inhabited
 
 /-- Information about a tactic declaration which will be rendered on the Tactics page.
@@ -98,7 +103,7 @@ namespace ModuleMember
 
 def getDeclarationRange : ModuleMember → DeclarationRange
 | docInfo i => i.getDeclarationRange
-| modDoc i => i.declarationRange
+| modDoc i _ => i.declarationRange
 
 /--
 An order for module members, based on their declaration range.
@@ -108,15 +113,15 @@ def order (l r : ModuleMember) : Bool :=
 
 def getName : ModuleMember → Name
 | docInfo i => i.getName
-| modDoc _ => Name.anonymous
+| modDoc _ _ => Name.anonymous
 
-def getDocString : ModuleMember → Option (String ⊕ (VersoDocString × String))
+def getDocString : ModuleMember → Option DocString
 | docInfo i => i.getDocString
-| modDoc i => some (.inl i.doc)
+| modDoc i _ => some (.inl i.doc)
 
 def shouldRender : ModuleMember → Bool
 | docInfo i => i.shouldRender
-| modDoc _ => true
+| modDoc _ _ => true
 
 end ModuleMember
 
@@ -148,25 +153,36 @@ def collectTactics (module : Name) (env : Environment) :
   return contents
 
 /--
-Converts a snippet of a Verso module docstring to a Markdown module docstring. If the snippet can't
-be rendered, prints a warning and returns `none`.
+Converts a snippet of a Verso module docstring to a module docstring, with its Markdown (rendered by
+Lean core) and its lowered form for native rendering. If the snippet can't be rendered to Markdown,
+prints a warning and returns `none`. If it can't be lowered, it is rendered from its Markdown.
 -/
-def versoSnippetToModuleMember (env : Environment) (module : Name) (snippet : VersoModuleDocs.Snippet) :
-    IO (Option ModuleMember) := do
-  try
-    let doc ← Doc.runMarkdown env <| Doc.MarkdownM.run' <| Doc.ToMarkdown.toMarkdown snippet
-    return some <| .modDoc { doc, declarationRange := snippet.declarationRange }
-  catch e =>
-    let pos := snippet.declarationRange.pos
-    IO.println s!"WARNING: Failed to render module docstring in {module} at {pos.line}:{pos.column}: {e}"
-    return none
+def versoSnippetToModuleMember (module : Name) (index : Nat) (snippet : VersoModuleDocs.Snippet) :
+    MetaM (Option ModuleMember) := do
+  let pos := snippet.declarationRange.pos
+  let env ← getEnv
+  let markdown? : IO (Option String) := do
+    try
+      some <$> (Doc.runMarkdown env <| Doc.MarkdownM.run' <| Doc.ToMarkdown.toMarkdown snippet)
+    catch e =>
+      IO.println s!"WARNING: Failed to render module docstring in {module} at {pos.line}:{pos.column}: {e}"
+      return none
+  let some doc ← markdown? | return none
+  let deferred := deferredChecksFor env module (.moduleDoc index)
+  let lowered? ←
+    tryCatchRuntimeEx (some <$> lowerModuleDocSnippet snippet deferred) fun e => do
+      IO.println s!"WARNING: Failed to lower module docstring in {module} at {pos.line}:{pos.column}, using its Markdown: {← e.toMessageData.toString}"
+      return none
+  return some <| .modDoc { doc, declarationRange := snippet.declarationRange } lowered?
 
 def getAllModuleDocs (relevantModules : Array Name) : MetaM (Std.HashMap Name Module) := do
   let env ← getEnv
   let mut res := Std.HashMap.emptyWithCapacity relevantModules.size
   for module in relevantModules do
-    let markdownModDocs := getModuleDoc? env module |>.getD #[] |>.map .modDoc
-    let versoModDocs ← getVersoModuleDoc? env module |>.getD #[] |>.filterMapM (versoSnippetToModuleMember env module ·)
+    let markdownModDocs := getModuleDoc? env module |>.getD #[] |>.map (.modDoc ·)
+    -- A snippet's index among its module's snippets identifies its deferred checks.
+    let versoModDocs ← getVersoModuleDoc? env module |>.getD #[] |>.zipIdx |>.filterMapM
+      fun (snippet, i) => versoSnippetToModuleMember module i snippet
     -- This concatenation is OK for two reasons:
     -- * Verso and Markdown module docs can't occur in the same module
     -- * `process` later sorts module docs by their source position
