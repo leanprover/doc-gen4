@@ -65,6 +65,7 @@ structure WriteDB where
   saveModuleDoc (modName : String) (position : Int64) (text : String) : IO Unit
   saveVersoDocstring (modName : String) (position : Int64) (text : Lean.VersoDocString) : IO Unit
   saveLoweredDocstring (modName : String) (position : Int64) (doc : LoweredDocString) : IO Unit
+  saveLoweredModuleDoc (modName : String) (position : Int64) (doc : LoweredModuleDoc) : IO Unit
   saveDeclarationRange (modName : String) (position : Int64) (declRange : Lean.DeclarationRange) : IO Unit
   saveInfo (modName : String) (position : Int64) (kind : String) (info : Process.Info) : IO Unit
   saveAxiom (modName : String) (position : Int64) (isUnsafe : Bool) : IO Unit
@@ -140,6 +141,7 @@ private structure WriteStmts where
   saveModuleDocStmt : SQLite.Stmt
   saveVersoDocstringStmt : SQLite.Stmt
   saveLoweredDocstringStmt : SQLite.Stmt
+  saveLoweredModuleDocStmt : SQLite.Stmt
   saveDeclarationRangeStmt : SQLite.Stmt
   saveInfoStmt : SQLite.Stmt
   saveArgStmt : SQLite.Stmt
@@ -174,6 +176,7 @@ private def WriteStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO
     saveModuleDocStmt := ← sqlite.prepare "INSERT INTO module_docs_markdown (module_name, position, text) VALUES (?, ?, ?)"
     saveVersoDocstringStmt := ← sqlite.prepare "INSERT INTO declaration_verso_docstrings (module_name, position, content) VALUES (?, ?, ?)"
     saveLoweredDocstringStmt := ← sqlite.prepare "INSERT INTO declaration_verso_docstrings_lowered (module_name, position, content) VALUES (?, ?, ?)"
+    saveLoweredModuleDocStmt := ← sqlite.prepare "INSERT INTO module_docs_verso_lowered (module_name, position, content) VALUES (?, ?, ?)"
     saveDeclarationRangeStmt := ← sqlite.prepare
       "INSERT INTO declaration_ranges (module_name, position, start_line, start_column, start_utf16, end_line, end_column, end_utf16) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     saveInfoStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render) VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -239,6 +242,13 @@ private def WriteStmts.saveLoweredDocstring (s : WriteStmts) (modName : String) 
     s.saveLoweredDocstringStmt.bind 2 position
     s.saveLoweredDocstringStmt.bind 3 doc
     run s.saveLoweredDocstringStmt
+
+private def WriteStmts.saveLoweredModuleDoc (s : WriteStmts) (modName : String) (position : Int64) (doc : LoweredModuleDoc) : IO Unit :=
+  withDbContext "write:insert:module_docs_verso_lowered" do
+    s.saveLoweredModuleDocStmt.bind 1 modName
+    s.saveLoweredModuleDocStmt.bind 2 position
+    s.saveLoweredModuleDocStmt.bind 3 doc
+    run s.saveLoweredModuleDocStmt
 
 private def WriteStmts.saveDocString (s : WriteStmts) (modName : String) (position : Int64) : Option DocString → IO Unit
   | some (.inl md) => s.saveMarkdownDocstring modName position md
@@ -431,6 +441,7 @@ def ensureWriteDb (values : DocstringValues) (dbFile : System.FilePath) : IO Wri
     saveModuleDoc modName position text := writeMutex.atomically do (← get).saveModuleDoc modName position text
     saveVersoDocstring modName position text := writeMutex.atomically do (← get).saveVersoDocstring modName position text
     saveLoweredDocstring modName position doc := writeMutex.atomically do (← get).saveLoweredDocstring modName position doc
+    saveLoweredModuleDoc modName position doc := writeMutex.atomically do (← get).saveLoweredModuleDoc modName position doc
     saveDeclarationRange modName position declRange := writeMutex.atomically do (← get).saveDeclarationRange modName position declRange
     saveInfo modName position kind info := writeMutex.atomically do (← get).saveInfo modName position kind info
     saveAxiom modName position isUnsafe := writeMutex.atomically do (← get).saveAxiom modName position isUnsafe
@@ -541,9 +552,10 @@ def updateModuleDb (values : DocstringValues)
             let pos := i
             i := i + 1
             match mem with
-            | .modDoc doc =>
+            | .modDoc doc lowered? =>
               db.saveDeclarationRange modNameStr pos doc.declarationRange
               db.saveModuleDoc modNameStr pos doc.doc
+              if let some lowered := lowered? then db.saveLoweredModuleDoc modNameStr pos lowered
             | .docInfo info =>
               let baseInfo := info.toInfo
               -- Skip saving ctorInfo here - they're saved along with their parent inductive

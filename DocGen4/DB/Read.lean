@@ -170,12 +170,16 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
   let getModuleImportsStmt ← sqlite.prepare "SELECT imported FROM module_imports WHERE importer = ?"
   let buildNameInfoStmt ← sqlite.prepare "SELECT name, module_name FROM name_info"
   let buildInternalNamesStmt ← sqlite.prepare "SELECT name, target_module FROM internal_names"
+  -- Column 7 is the lowered form of a Verso module docstring, if there is one.
   let loadModuleMembersStmt ← sqlite.prepare
-    "SELECT position, kind, name, type, sorried, render, NULL as mod_doc \
+    "SELECT position, kind, name, type, sorried, render, NULL as mod_doc, NULL as mod_doc_lowered \
      FROM name_info WHERE module_name = ? \
      UNION ALL \
-     SELECT position, NULL, NULL, NULL, 0, 0, text \
-     FROM module_docs_markdown WHERE module_name = ? \
+     SELECT md.position, NULL, NULL, NULL, 0, 0, md.text, v.content \
+     FROM module_docs_markdown md \
+     LEFT JOIN module_docs_verso_lowered v \
+       ON v.module_name = md.module_name AND v.position = md.position \
+     WHERE md.module_name = ? \
      ORDER BY position"
   let loadTacticsStmt ← sqlite.prepare "SELECT internal_name, user_name, doc_string FROM tactics WHERE module_name = ?"
   let loadTacticTagsStmt ← sqlite.prepare "SELECT tag FROM tactic_tags WHERE module_name = ? AND internal_name = ?"
@@ -616,8 +620,13 @@ private def ReadStmts.loadModule (s : ReadStmts) (moduleName : Name) : IO Proces
     if (← s.loadModuleMembersStmt.columnNull 1) then
       -- Module docstrings (kind column is NULL)
       let doc ← s.loadModuleMembersStmt.columnText 6
+      -- The lowered form is only decoded in native rendering mode, as for declaration docstrings.
+      let lowered? ←
+        if s.decodeLowered && !(← s.loadModuleMembersStmt.columnNull 7) then
+          decodeLoweredModuleDoc (← s.loadModuleMembersStmt.columnBlob 7)
+        else pure none
       match (← s.loadDeclarationRange modNameStr position) with
-      | some declRange => members := members.push (.modDoc { doc, declarationRange := declRange })
+      | some declRange => members := members.push (.modDoc { doc, declarationRange := declRange } lowered?)
       | none => IO.eprintln s!"warning: missing declaration range for module docstring at position {position} in module '{modNameStr}'; skipping"
     else
       -- Declaration

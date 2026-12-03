@@ -283,4 +283,20 @@ def lowerVersoDocString (v : VersoDocString) (lowerings : Lowerings := {}) :
     preferMarkdown := st.preferMarkdown
   }
 
+/--
+Lowers a snippet of a Verso module docstring. Its sections keep their absolute nesting levels.
+-/
+def lowerModuleDocSnippet (snippet : VersoModuleDocs.Snippet) (lowerings : Lowerings := {}) :
+    MetaM LoweredModuleDoc := do
+  let act : LowerM _ := do
+    let text ← snippet.text.mapM lowerBlock
+    let sections ← snippet.sections.mapM fun (level, _, part) => return (level, ← lowerPart part)
+    return (text, sections)
+  let ((text, sections), st) ← (act.run lowerings).run {}
+  return {
+    text, sections
+    unknownTypes := st.unknownTypes.toArray
+    preferMarkdown := st.preferMarkdown
+  }
+
 end DocGen4.Process

@@ -68,7 +68,8 @@ def serializedCodeTypeDefs : String :=
     DocGen4.Hl,
     DocGen4.DocInline,
     DocGen4.DocBlock,
-    DocGen4.LoweredDocString
+    DocGen4.LoweredDocString,
+    DocGen4.LoweredModuleDoc
   ]
 
 /--
@@ -197,7 +198,16 @@ CREATE TABLE IF NOT EXISTS module_docs_markdown (
   FOREIGN KEY (module_name) REFERENCES modules(name) ON DELETE CASCADE
 );
 
--- TODO: Add module_docs_verso table for Lean.VersoModuleDocs.Snippet
+-- Verso module docstring snippets with their custom elements lowered (`DocGen4.LoweredModuleDoc`),
+-- for native rendering. Each row has a row in `module_docs_markdown` at the same position, which
+-- is used in Markdown mode and when this row is missing or can't be decoded.
+CREATE TABLE IF NOT EXISTS module_docs_verso_lowered (
+  module_name TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  content BLOB NOT NULL,
+  PRIMARY KEY (module_name, position),
+  FOREIGN KEY (module_name) REFERENCES modules(name) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS declaration_verso_docstrings (
   module_name TEXT NOT NULL,

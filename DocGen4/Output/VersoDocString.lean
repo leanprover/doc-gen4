@@ -249,6 +249,34 @@ def versoDocStringToHtml (d : LoweredDocString) (funName : String) : HtmlM (Arra
   let (html, st) ← act.run {}
   return html ++ footnotesToHtml st.footnotes
 
+open Verso in
+/--
+Renders a lowered Verso module docstring snippet natively. Each section's heading level comes from
+its absolute nesting level, so a snippet that continues a section opened by an earlier snippet gets
+the same levels as the Markdown path, where level `n` is rendered with `n + 1` hashes.
+-/
+def versoModuleDocToHtml (d : LoweredModuleDoc) : HtmlM (Array Html) := do
+  let act : VersoM (Array Html) := do
+    let text ← blocksToHtml "" d.text
+    let sections ← d.sections.foldlM (init := #[]) fun acc (level, p) =>
+      return acc ++ (← partToHtml "" level p)
+    return text ++ sections
+  let (html, st) ← act.run {}
+  return html ++ footnotesToHtml st.footnotes
+
+/--
+Converts a module docstring to HTML. A Verso module docstring is rendered natively in native mode
+(`DOCGEN_VERSO_RENDER=native`) when its lowered form is available and doesn't prefer Markdown;
+otherwise its Markdown is rendered.
+-/
+def moduleDocToHtml (markdown : String) (lowered? : Option LoweredModuleDoc) :
+    HtmlM (Array Html) := do
+  if (← getVersoRenderMode) == .native then
+    if let some lowered := lowered? then
+      if !lowered.preferMarkdown then
+        return ← versoModuleDocToHtml lowered
+  markdownDocStringToHtml markdown ""
+
 /--
 Converts a docstring to HTML. Verso docstrings are rendered natively in native mode
 (`DOCGEN_VERSO_RENDER=native`) when their lowered form is available and doesn't prefer Markdown;

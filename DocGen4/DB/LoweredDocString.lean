@@ -12,6 +12,8 @@ import DocGen4.DB.VersoDocString
 `Doc.Block` and `Doc.Part` instances from `DocGen4.DB.VersoDocString` and the derived instances for
 `DocInline`/`DocBlock`. No handler registry is needed. It is stored in the
 `declaration_verso_docstrings_lowered` table, next to the raw form in `declaration_verso_docstrings`.
+Lowered module docstrings (`LoweredModuleDoc`) are stored in `module_docs_verso_lowered`, next to
+their Markdown in `module_docs_markdown`.
 -/
 
 namespace DocGen4.DB
@@ -30,6 +32,19 @@ instance : FromBinary LoweredDocString where
       <*> FromBinary.deserializer
 
 instance : SQLite.QueryParam LoweredDocString := .asBlob
+
+instance : ToBinary LoweredModuleDoc where
+  serializer
+    | { text, sections, unknownTypes, preferMarkdown }, b =>
+      b |> ToBinary.serializer text |> ToBinary.serializer sections
+        |> ToBinary.serializer unknownTypes |> ToBinary.serializer preferMarkdown
+
+instance : FromBinary LoweredModuleDoc where
+  deserializer :=
+    .mk <$> FromBinary.deserializer <*> FromBinary.deserializer <*> FromBinary.deserializer
+      <*> FromBinary.deserializer
+
+instance : SQLite.QueryParam LoweredModuleDoc := .asBlob
 
 /--
 Names of Verso element types without a native lowering that were encountered while reading lowered
@@ -61,6 +76,20 @@ def decodeLoweredDocString (blob : ByteArray) : IO (Option LoweredDocString) := 
     return some doc
   | .error e =>
     IO.eprintln s!"WARNING: failed to decode a lowered Verso docstring, using its Markdown: {e}"
+    return none
+
+/--
+Decodes a lowered module docstring blob, returning `none` (with a warning) if it can't be decoded.
+-/
+def decodeLoweredModuleDoc (blob : ByteArray) : IO (Option LoweredModuleDoc) := do
+  match (fromBinary blob : Except String LoweredModuleDoc) with
+  | .ok doc =>
+    unless doc.unknownTypes.isEmpty do
+      unknownDocElementCounts.modify fun m =>
+        doc.unknownTypes.foldl (init := m) fun m n => m.insert n (m.getD n 0 + 1)
+    return some doc
+  | .error e =>
+    IO.eprintln s!"WARNING: failed to decode a lowered Verso module docstring, using its Markdown: {e}"
     return none
 
 end DocGen4.DB

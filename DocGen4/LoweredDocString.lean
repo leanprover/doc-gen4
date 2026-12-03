@@ -107,6 +107,25 @@ structure LoweredDocString where
 deriving Inhabited
 
 /--
+A snippet of a Verso module docstring (one `/-! ... -/` comment, see `Lean.VersoModuleDocs.Snippet`)
+whose custom elements have been lowered to `DocInline`/`DocBlock`.
+
+Unlike a declaration docstring, a snippet's sections are not nested: each one carries its absolute
+nesting level, because a snippet may continue a section opened by an earlier snippet of the same
+module. Level 0 is a top-level `#` header.
+-/
+structure LoweredModuleDoc where
+  /-- The text before the snippet's first header. -/
+  text : Array (Doc.Block DocInline DocBlock)
+  /-- The snippet's sections, with their nesting levels. Their `subParts` are empty. -/
+  sections : Array (Nat × Doc.Part DocInline DocBlock Empty)
+  /-- The types of the custom elements that had no lowering, for diagnostics. -/
+  unknownTypes : Array Name := #[]
+  /-- As for `LoweredDocString.preferMarkdown`. -/
+  preferMarkdown : Bool := false
+deriving Inhabited
+
+/--
 A Verso docstring, as carried from the analysis phase to the HTML phase.
 -/
 structure VersoDocInfo where
