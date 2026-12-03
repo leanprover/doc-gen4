@@ -6,6 +6,7 @@ Authors: Kim Morrison
 import DocGen4.DB
 import DocGen4.Load
 import DocGen4.LocalRoots
+import DocGen4.LinkHovers
 
 /-!
 # External Modules
@@ -34,6 +35,11 @@ structure ExternalDecl where
   declarationRange : DeclarationRange
   /-- The docstring, recorded only for projection functions. -/
   doc? : Option String
+  /--
+  The signature as plain text, recorded only with `DOCGEN_LINK_HOVERS=inline`, for the hover titles
+  of links to the declaration.
+  -/
+  signature? : Option String := none
 
 /-- What is recorded about the external modules, indexed like `env.header.moduleNames`. -/
 structure ExternalInfo where
@@ -53,8 +59,21 @@ def recursorNames (env : Environment) (indName : Name) : Array Name := Id.run do
     names := names ++ #[indName ++ `ndrec, indName ++ `ndrecOn]
   return names
 
-/-- Collects the declarations and tactics of the modules satisfying `isExternal`. -/
-def collectExternals (isExternal : Name → Bool) : MetaM ExternalInfo := do
+/--
+The signature of a declaration as plain text, as in the hover titles of Verso docstring references.
+Returns `none` if it can't be pretty-printed.
+-/
+def signatureString? (name : Name) : MetaM (Option String) := do
+  try
+    return some (toString (← PrettyPrinter.ppSignature name).fmt)
+  catch _ =>
+    return none
+
+/--
+Collects the declarations and tactics of the modules satisfying `isExternal`. With `signatures`, the
+signature of each declaration is recorded too.
+-/
+def collectExternals (isExternal : Name → Bool) (signatures : Bool := false) : MetaM ExternalInfo := do
   let env ← getEnv
   -- Arrays indexed by module rather than a map to arrays: `Array.modify` updates the inner array in
   -- place, whereas updating a map's value copies it, which is quadratic for a large module.
@@ -66,7 +85,8 @@ def collectExternals (isExternal : Name → Bool) : MetaM ExternalInfo := do
     if ← Process.DocInfo.isBlackListed name then continue
     let some ranges ← findDeclarationRanges? name | continue
     let doc? ← if ← Process.DocInfo.isProjFn name then findDocString? env name else pure none
-    let mut new := #[{ name, declarationRange := ranges.range, doc? : ExternalDecl }]
+    let signature? ← if signatures then signatureString? name else pure none
+    let mut new := #[{ name, declarationRange := ranges.range, doc?, signature? : ExternalDecl }]
     if cinfo matches .inductInfo _ then
       new := new ++ (recursorNames env name).map ({ name := ·, declarationRange := ranges.range, doc? := none })
     decls := decls.modify modIdx (· ++ new)
@@ -133,7 +153,8 @@ def recordExternals (values : DocstringValues) (roots localRoots : Array Name)
     fileName := default,
     fileMap := default,
   }
-  let info ← Prod.fst <$> (collectExternals isExternal).toIO config { env := env } {} {}
+  let signatures := (← linkHoverMode) == .inline
+  let info ← Prod.fst <$> (collectExternals isExternal signatures).toIO config { env := env } {} {}
   let dataDir := buildDir / "doc-data"
   let coreRoots := [`Init, `Std, `Lake, `Lean]
   let db ← ensureWriteDb values (buildDir / dbFile)
@@ -166,7 +187,9 @@ def recordExternals (values : DocstringValues) (roots localRoots : Array Name)
         db.saveImport modStr imported.module
       let mut pos : Int64 := 0
       for decl in info.decls[i]! do
-        db.saveNameOnly modStr pos "external" decl.name RenderedCode.empty decl.declarationRange
+        -- With inline hovers, the type column holds the whole signature (see `loadLinkSignatures`).
+        let type := decl.signature?.map RenderedCode.ofString |>.getD RenderedCode.empty
+        db.saveNameOnly modStr pos "external" decl.name type decl.declarationRange
         if let some doc := decl.doc? then
           db.saveMarkdownDocstring modStr pos doc
         pos := pos + 1

@@ -70,6 +70,7 @@ def htmlOutputSetup (config : SiteBaseContext) (tacticInfo : Array (Process.Tact
     ("mathjax-config.js", mathjaxConfigJs),
     ("instances.js", instancesJs),
     ("importedBy.js", importedByJs),
+    ("link-hovers.js", linkHoversJs),
     ("index.html", indexHtml),
     ("foundational_types.html", foundationalTypesHtml),
     ("404.html", notFoundHtml),
@@ -106,6 +107,9 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
   FS.createDirAll <| declarationsBasePath baseConfig.buildDir
 
   let versoRenderMode ← versoRenderMode
+  -- Loaded once and shared by the tasks below, since a signature can be linked from any module.
+  let linkSignatures ←
+    if baseConfig.linkHoverMode == .inline then loadLinkSignatures dbPath else pure {}
   let chunkSize := if targetModules.size > 20 then targetModules.size / 20 else 1
   -- Spawn about 20 tasks
   let mut tasks := #[]
@@ -132,6 +136,7 @@ def htmlOutputResultsParallel (baseConfig : SiteBaseContext) (dbPath : System.Fi
           refsMap := Std.HashMap.emptyWithCapacity baseConfig.refs.size |>.insertMany (baseConfig.refs.iter.map fun x => (x.citekey, x))
           declarationDecorator := declarationDecorator?.getD defaultDeclarationDecorator
           versoRenderMode
+          linkSignatures
         }
 
         -- path: 'basePath/module/components/till/last.html'
@@ -232,6 +237,7 @@ def getSimpleBaseContext (buildDir : System.FilePath) (hierarchy : Hierarchy) :
         depsDocsUrl?
         depsDocsUrls
         localModuleRoots
+        linkHoverMode := ← linkHoverMode
       }
 
 def htmlOutputIndex (baseConfig : SiteBaseContext) (modules : Array JsonModule) (tacticInfo : Array (Process.TacticInfo Html)) : IO Unit := do

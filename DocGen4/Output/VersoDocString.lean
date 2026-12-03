@@ -47,6 +47,18 @@ private def elem (tag : String) (children : Array Html) : Html := Html.element t
 private def withTitle (title : String) (attrs : Array (String × String)) : Array (String × String) :=
   if title.isEmpty then attrs else attrs.push ("title", title)
 
+/--
+The hover title of a reference to a declaration, given its signature `sig` and whether it is a link.
+Links carry the signature only with `DOCGEN_LINK_HOVERS=inline`: with `fetch`, `link-hovers.js` fetches
+it, and with `none` there is none. A reference that isn't a link keeps it unless hovers are off,
+since there is no page to fetch it from.
+-/
+private def declTitle (sig : String) (isLink : Bool) : VersoM String := do
+  match (← (getLinkHoverMode : BaseHtmlM LinkHoverMode)) with
+  | .inline => return sig
+  | .fetch => return if isLink then "" else sig
+  | .none => return ""
+
 /-- Renders highlighted Lean code. Constants are linked unless `inLink` is set. -/
 def hlCodeToHtml (inLink : Bool) (code : HlCode) : VersoM (Array Html) := do
   let mut out := #[]
@@ -55,8 +67,9 @@ def hlCodeToHtml (inLink : Bool) (code : HlCode) : VersoM (Array Html) := do
     | none | some .keyword | some (.literal _ none) => out := out.push (Html.text s)
     | some (.const name sig) | some (.field name sig) =>
       match (← if inLink then pure none else constNameToLink? name) with
-      | some link => out := out.push (Html.element "a" (withTitle sig #[("href", link)]) #[Html.text s])
-      | none => out := out.push (Html.element "span" (withTitle sig #[]) #[Html.text s])
+      | some link =>
+        out := out.push (Html.element "a" (withTitle (← declTitle sig true) #[("href", link)]) #[Html.text s])
+      | none => out := out.push (Html.element "span" (withTitle (← declTitle sig false) #[]) #[Html.text s])
     | some (.var _ type) =>
       out := out.push (Html.element "span" (withTitle type #[("class", "var")]) #[Html.text s])
     | some (.option _ declName) =>
@@ -134,7 +147,8 @@ partial def elemToHtml (funName : String) (inLink : Bool) (e : DocInline)
     (content : Array (Doc.Inline DocInline)) : VersoM (Array Html) := do
   match e with
   | .declRef name sig =>
-    refToHtml funName inLink (← constNameToLink? name) (withTitle sig #[]) content
+    let href? ← constNameToLink? name
+    refToHtml funName inLink href? (withTitle (← declTitle sig (href?.isSome && !inLink)) #[]) content
   | .moduleRef name =>
     let href? ← if (← getResult).moduleNames.contains name then
         some <$> (moduleNameToLink name : BaseHtmlM String)

@@ -105,7 +105,8 @@ check_absent() {
 
 # --- Native rendering ---
 
-(cd "$TEST_DIR" && DOCGEN_VERSO_RENDER=native lake build VersoDoc:docs)
+# Inline link hovers, so that the links carry the signature titles checked below.
+(cd "$TEST_DIR" && DOCGEN_VERSO_RENDER=native DOCGEN_LINK_HOVERS=inline lake build VersoDoc:docs)
 cp "$HTML" "$TEST_DIR/native.html"
 NATIVE="$TEST_DIR/native.html"
 
@@ -126,7 +127,7 @@ check_contains "$NATIVE" \
 
 # --- Markdown rendering (the default) ---
 
-(cd "$TEST_DIR" && env -u DOCGEN_VERSO_RENDER lake build VersoDoc:docs)
+(cd "$TEST_DIR" && env -u DOCGEN_VERSO_RENDER -u DOCGEN_LINK_HOVERS lake build VersoDoc:docs)
 cp "$HTML" "$TEST_DIR/markdown.html"
 MARKDOWN="$TEST_DIR/markdown.html"
 

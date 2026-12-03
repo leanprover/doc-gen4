@@ -497,6 +497,42 @@ structure LinkingContext where
   sourceUrls : Std.HashMap Name String
   name2ModIdx : Std.HashMap Name ModuleIdx
 
+/--
+Loads the plain-text signature of every declaration in the database, for the hover titles of links
+in signatures (`DOCGEN_LINK_HOVERS=inline`).
+
+A documented declaration's signature is assembled from its name, its binders and its type, so it
+reads like the declaration's header on its own page. An external declaration (see
+`recordExternals`) has no binders or type in the database: its row's `type` holds its whole
+signature as plain text instead, when the externals were recorded with inline hovers, and is empty
+otherwise, in which case the declaration gets no title.
+-/
+def loadLinkSignatures (dbFile : System.FilePath) : IO (Std.HashMap Name String) := do
+  let sqlite ← SQLite.openWith dbFile .readonly (busyTimeoutMs := 1800000)
+  -- The binders of every declaration, in order, keyed by its row.
+  let mut binders : Std.HashMap (String × Int64) (Array String) := {}
+  let argsStmt ← sqlite.prepare
+    "SELECT module_name, position, binder FROM declaration_args ORDER BY module_name, position, sequence"
+  while ← argsStmt.step do
+    let key := (← argsStmt.columnText 0, ← argsStmt.columnInt64 1)
+    let binder := (← readRenderedCode (← argsStmt.columnBlob 2)).plaintext
+    binders := binders.alter key fun bs? => some ((bs?.getD #[]).push binder)
+  argsStmt.reset
+  let mut sigs : Std.HashMap Name String := {}
+  let namesStmt ← sqlite.prepare "SELECT module_name, position, kind, name, type FROM name_info"
+  while ← namesStmt.step do
+    let name := (← namesStmt.columnText 3).toName
+    let type := (← readRenderedCode (← namesStmt.columnBlob 4)).plaintext
+    if (← namesStmt.columnText 2) == "external" then
+      unless type.isEmpty do sigs := sigs.insert name type
+    else
+      let key := (← namesStmt.columnText 0, ← namesStmt.columnInt64 1)
+      let args := binders.getD key #[]
+      let sig := " ".intercalate ((name.toString :: args.toList) ++ [":", type])
+      sigs := sigs.insert name sig
+  namesStmt.reset
+  return sigs
+
 /-- Load the linking context from the database. -/
 def ReadDB.loadLinkingContext (db : ReadDB) : IO LinkingContext := do
   let moduleNames ← db.getModuleNames

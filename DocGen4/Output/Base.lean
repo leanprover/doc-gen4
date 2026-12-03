@@ -7,6 +7,7 @@ import Lean.Data.Html
 import DocGen4.Process
 import DocGen4.RenderedCode
 import DocGen4.LocalRoots
+import DocGen4.LinkHovers
 
 namespace DocGen4.Output
 
@@ -92,6 +93,11 @@ structure SiteBaseContext where
   previous behaviour.
   -/
   localModuleRoots : Array Name := #[]
+  /--
+  How declaration links show the signature of their target on hover. Set from the
+  `DOCGEN_LINK_HOVERS` environment variable.
+  -/
+  linkHoverMode : LinkHoverMode := .fetch
 
 /--
 Declaration decorator function type: given a module name, declaration name, and declaration kind,
@@ -131,6 +137,11 @@ structure SiteContext where
   How Verso docstrings are rendered. Set from the `DOCGEN_VERSO_RENDER` environment variable.
   -/
   versoRenderMode : VersoRenderMode := .markdown
+  /--
+  The plain-text signatures of declarations, for the hover titles of links in signatures. Only
+  loaded with `DOCGEN_LINK_HOVERS=inline` (see `loadLinkSignatures`); empty otherwise.
+  -/
+  linkSignatures : Std.HashMap Name String := {}
 
 /--
 The writable state used in the `HtmlM` monad for HTML templating.
@@ -198,6 +209,15 @@ def getResult : HtmlM AnalyzerResult := do return (← read).result
 def getSourceUrl (module : Name) (range : Option DeclarationRange): HtmlM String := do return (← read).sourceLinker module range
 def getDeclarationDecorator : HtmlM DeclarationDecoratorFn := do return (← read).declarationDecorator
 def getVersoRenderMode : HtmlM VersoRenderMode := do return (← read).versoRenderMode
+def getLinkHoverMode : BaseHtmlM LinkHoverMode := do return (← read).linkHoverMode
+
+/--
+The hover title of a link to `name` in a signature: its signature with `DOCGEN_LINK_HOVERS=inline`,
+and nothing otherwise.
+-/
+def linkSignatureTitle (name : Name) : HtmlM (Option String) := do
+  if (← getLinkHoverMode) != .inline then return none
+  return (← read).linkSignatures[name]?
 
 /--
 If a template is meant to be extended because it for example only provides the
@@ -302,6 +322,7 @@ are used in documentation generation, notably JS and CSS ones.
   def searchJs : String := include_str "../../static/search.js"
   def instancesJs : String := include_str "../../static/instances.js"
   def importedByJs : String := include_str "../../static/importedBy.js"
+  def linkHoversJs : String := include_str "../../static/link-hovers.js"
   def findJs : String := include_str "../../static/find/find.js"
   def mathjaxConfigJs : String := include_str "../../static/mathjax-config.js"
 
@@ -458,6 +479,8 @@ partial def renderedCodeToHtmlAux (code : RenderedCode) : HtmlM (Bool × Array H
       | some link =>
         if innerHasAnchor then
           return (true, innerHtml)
+        else if let some title ← linkSignatureTitle name then
+          return (true, #[html%{<a href={link} title={title}>{innerHtml}</a>}])
         else
           return (true, #[html%{<a href={link}>{innerHtml}</a>}])
       | none => return (innerHasAnchor, fn innerHtml)

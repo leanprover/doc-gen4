@@ -422,6 +422,7 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
     basePath / "mathjax-config.js",
     basePath / "instances.js",
     basePath / "importedBy.js",
+    basePath / "link-hovers.js",
     basePath / "index.html",
     basePath / "404.html",
     basePath / "navbar.html",
@@ -445,6 +446,9 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
           -- The HTML depends on how Verso docstrings are rendered (`DOCGEN_VERSO_RENDER`).
           let versoRender := (← IO.getEnv "DOCGEN_VERSO_RENDER").getD ""
           addTrace <| BuildTrace.ofHash (.ofString s!"DOCGEN_VERSO_RENDER={versoRender}")
+          -- And on how declaration links show signatures on hover (`DOCGEN_LINK_HOVERS`).
+          let linkHovers := (← IO.getEnv "DOCGEN_LINK_HOVERS").getD ""
+          addTrace <| BuildTrace.ofHash (.ofString s!"DOCGEN_LINK_HOVERS={linkHovers}")
           buildFileUnlessUpToDate' markerFile do
             logInfo description
             if !localRoots.isEmpty then
