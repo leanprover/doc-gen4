@@ -683,6 +683,10 @@ main h2, main h3, main h4, main h5, main h6 {
     text-decoration: underline wavy #cca733;
 }
 
+.decl.sorry_dep .decl_name {
+    text-decoration: underline dashed #cca733;
+}
+
 .decl .sorry_msg > strong {
     color: #a90000;
 }

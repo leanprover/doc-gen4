@@ -180,12 +180,13 @@ CREATE TABLE IF NOT EXISTS name_info (
   name TEXT NOT NULL,
   type BLOB NOT NULL,
   sorried INTEGER NOT NULL,
+  sorry_dep INTEGER NOT NULL,
   render INTEGER NOT NULL,
   PRIMARY KEY (module_name, position),
   FOREIGN KEY (module_name) REFERENCES modules(name) ON DELETE CASCADE
 );
 
--- Index for lookups by declaration name (e.g. structure field projection lookups)
+-- Index for lookups by declaration name (e.g., structure field projection lookups)
 CREATE INDEX IF NOT EXISTS idx_name_info_name ON name_info(name);
 
 CREATE TABLE IF NOT EXISTS axioms (

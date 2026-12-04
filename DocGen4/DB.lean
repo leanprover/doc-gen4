@@ -171,7 +171,7 @@ private def WriteStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO
     saveVersoDocstringStmt := ← sqlite.prepare "INSERT INTO declaration_verso_docstrings (module_name, position, content) VALUES (?, ?, ?)"
     saveDeclarationRangeStmt := ← sqlite.prepare
       "INSERT INTO declaration_ranges (module_name, position, start_line, start_column, start_utf16, end_line, end_column, end_utf16) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    saveInfoStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    saveInfoStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, sorry_dep, render) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     saveArgStmt := ← sqlite.prepare "INSERT INTO declaration_args (module_name, position, sequence, binder, is_implicit) VALUES (?, ?, ?, ?, ?)"
     saveAttrStmt := ← sqlite.prepare "INSERT INTO declaration_attrs (module_name, position, sequence, attr) VALUES (?, ?, ?, ?)"
     saveAxiomStmt := ← sqlite.prepare "INSERT INTO axioms (module_name, position, is_unsafe) VALUES (?, ?, ?)"
@@ -188,7 +188,7 @@ private def WriteStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO
     saveStructureParentStmt := ← sqlite.prepare "INSERT INTO structure_parents (module_name, position, sequence, projection_fn, type) VALUES (?, ?, ?, ?, ?)"
     saveStructureFieldStmt := ← sqlite.prepare "INSERT INTO structure_fields (module_name, position, sequence, proj_name, type, is_direct) VALUES (?, ?, ?, ?, ?, ?)"
     saveStructureFieldArgStmt := ← sqlite.prepare "INSERT INTO structure_field_args (module_name, position, field_sequence, arg_sequence, binder, is_implicit) VALUES (?, ?, ?, ?, ?, ?)"
-    saveNameOnlyStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render) VALUES (?, ?, ?, ?, ?, 0, 0)"
+    saveNameOnlyStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, sorry_dep, render) VALUES (?, ?, ?, ?, ?, 0, 0, 0)"
     saveInternalNameStmt := ← sqlite.prepare "INSERT OR IGNORE INTO internal_names (name, target_module, target_position) VALUES (?, ?, ?)"
     saveTacticStmt := ← sqlite.prepare "INSERT INTO tactics (module_name, internal_name, user_name, doc_string) VALUES (?, ?, ?, ?)"
     saveTacticTagStmt := ← sqlite.prepare "INSERT INTO tactic_tags (module_name, internal_name, tag) VALUES (?, ?, ?)"
@@ -246,7 +246,8 @@ private def WriteStmts.saveInfo (s : WriteStmts) (modName : String) (position : 
   s.saveInfoStmt.bind 4 info.name.toString
   s.saveInfoStmt.bind 5 info.type
   s.saveInfoStmt.bind 6 info.sorried
-  s.saveInfoStmt.bind 7 info.render
+  s.saveInfoStmt.bind 7 info.dependsOnSorryAx
+  s.saveInfoStmt.bind 8 info.render
   run s.saveInfoStmt
   match info.doc with
   | some (.inl md) => s.saveMarkdownDocstring modName position md

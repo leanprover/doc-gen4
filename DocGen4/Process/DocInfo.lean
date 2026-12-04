@@ -93,6 +93,36 @@ def getSorried : DocInfo → Bool
 | classInductiveInfo i => i.sorried
 | ctorInfo i => i.sorried
 
+/--
+Whether the declaration depends on `sorryAx`, directly or transitively.
+-/
+def getDependsOnSorryAx : DocInfo → Bool
+| axiomInfo i => i.dependsOnSorryAx
+| theoremInfo i => i.dependsOnSorryAx
+| opaqueInfo i => i.dependsOnSorryAx
+| definitionInfo i => i.dependsOnSorryAx
+| instanceInfo i => i.dependsOnSorryAx
+| inductiveInfo i => i.dependsOnSorryAx
+| structureInfo i => i.dependsOnSorryAx
+| classInfo i => i.dependsOnSorryAx
+| classInductiveInfo i => i.dependsOnSorryAx
+| ctorInfo i => i.dependsOnSorryAx
+
+/--
+Set the `dependsOnSorryAx` flag on the underlying `Info`.
+-/
+def setDependsOnSorryAx (b : Bool) : DocInfo → DocInfo
+| axiomInfo i => axiomInfo { i with dependsOnSorryAx := b }
+| theoremInfo i => theoremInfo { i with dependsOnSorryAx := b }
+| opaqueInfo i => opaqueInfo { i with dependsOnSorryAx := b }
+| definitionInfo i => definitionInfo { i with dependsOnSorryAx := b }
+| instanceInfo i => instanceInfo { i with dependsOnSorryAx := b }
+| inductiveInfo i => inductiveInfo { i with dependsOnSorryAx := b }
+| structureInfo i => structureInfo { i with dependsOnSorryAx := b }
+| classInfo i => classInfo { i with dependsOnSorryAx := b }
+| classInductiveInfo i => classInductiveInfo { i with dependsOnSorryAx := b }
+| ctorInfo i => ctorInfo { i with dependsOnSorryAx := b }
+
 def getAttrs : DocInfo → Array String
 | axiomInfo i => i.attrs
 | theoremInfo i => i.attrs
