@@ -11,6 +11,22 @@ def runHeaderDataCmd (p : Parsed) : IO UInt32 := do
   headerDataOutput buildDir
   return 0
 
+/--
+Resolve the heartbeat limit for the analysis: the `--maxHeartbeats` flag takes
+precedence, then the `DOCGEN_MAX_HEARTBEATS` environment variable (so the limit
+can be set through `lake build <lib>:docs`), then the defaults of `load`.
+-/
+def getMaxHeartbeats (p : Parsed) : IO (Option Nat) := do
+  let raw? ← match p.flag? "maxHeartbeats" with
+    | some flag => pure (some (flag.as! String))
+    | none => IO.getEnv "DOCGEN_MAX_HEARTBEATS"
+  match raw? with
+  | none => pure none
+  | some raw =>
+    match raw.toNat? with
+    | some n => pure (some n)
+    | none => throw <| IO.userError s!"invalid maxHeartbeats value '{raw}': expected a natural number"
+
 def runSingleCmd (p : Parsed) : IO UInt32 := do
   let buildDir := match p.flag? "build" with
     | some dir => dir.as! String
@@ -18,7 +34,8 @@ def runSingleCmd (p : Parsed) : IO UInt32 := do
   let dbFile := p.positionalArg! "db" |>.as! String
   let relevantModules := #[p.positionalArg! "module" |>.as! String |> String.toName]
   let sourceUri := p.positionalArg! "sourceUri" |>.as! String
-  let doc ← load <| .analyzeConcreteModules relevantModules
+  let maxHeartbeats ← getMaxHeartbeats p
+  let doc ← load (maxHeartbeats := maxHeartbeats) <| .analyzeConcreteModules relevantModules
   updateModuleDb builtinDocstringValues doc buildDir dbFile (some sourceUri)
   return 0
 
@@ -28,7 +45,8 @@ def runGenCoreCmd (p : Parsed) : IO UInt32 := do
     | none => ".lake/build"
   let dbFile := p.positionalArg! "db" |>.as! String
   let module := p.positionalArg! "module" |>.as! String |> String.toName
-  let doc ← load <| .analyzePrefixModules module
+  let maxHeartbeats ← getMaxHeartbeats p
+  let doc ← load (maxHeartbeats := maxHeartbeats) <| .analyzePrefixModules module
   updateModuleDb builtinDocstringValues doc buildDir dbFile none
   return 0
 
@@ -150,6 +168,7 @@ def singleCmd := `[Cli|
 
   FLAGS:
     b, build : String; "Build directory."
+    maxHeartbeats : String; "Maximum number of heartbeats for the analysis (in heartbeats, 0 disables the limit; can also be set via the DOCGEN_MAX_HEARTBEATS environment variable)."
 
   ARGS:
     module : String; "The module to document."
@@ -163,6 +182,7 @@ def genCoreCmd := `[Cli|
 
   FLAGS:
     b, build : String; "Build directory."
+    maxHeartbeats : String; "Maximum number of heartbeats for the analysis (in heartbeats, 0 disables the limit; can also be set via the DOCGEN_MAX_HEARTBEATS environment variable)."
 
   ARGS:
     module : String; "The core module prefix to document (e.g., Init, Lean)."
