@@ -20,7 +20,15 @@ to process for documentation.
 -/
 def load (task : Process.AnalyzeTask) : IO Process.AnalyzerResult := do
   initSearchPath (← findSysroot)
-  let env ← envOfImports task.getLoad
+  -- A part of `Init` (e.g. `genCore Init.Prelude`) lacks the notation of the later modules of
+  -- `Init` (e.g. `coeNotation` of `Init.Coe`): signatures would be printed without it, and the
+  -- declarations that cannot be printed without it (e.g. `Fin`) would be left out. So import all
+  -- of `Init` with it, as when `Init` is documented at once.
+  let imports := task.getLoad
+  let imports :=
+    if imports.any (Name.isPrefixOf `Init) && !imports.contains `Init then imports.push `Init
+    else imports
+  let env ← envOfImports imports
   let config := {
     -- TODO: parameterize maxHeartbeats
     maxHeartbeats := 100000000,
