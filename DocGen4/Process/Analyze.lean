@@ -194,8 +194,12 @@ private def mkName2ModIdx (env : Environment) : Std.HashMap Name ModuleIdx := Id
 /--
 Run the doc-gen analysis on all modules that are loaded into the `Environment`
 of this `MetaM` run and mentioned by the `AnalyzeTask`.
+
+`declMaxHeartbeats` bounds the analysis of each single declaration, in
+whoppers (cf. `Core.Context.maxHeartbeats`); failures are reported as warnings
+and do not abort the run.
 -/
-def process (task : AnalyzeTask) : MetaM AnalyzerResult := do
+def process (task : AnalyzeTask) (declMaxHeartbeats : Nat := 5000000) : MetaM AnalyzerResult := do
   let env ← getEnv
   let allModules := env.header.moduleNames
   let relevantModules :=
@@ -219,7 +223,7 @@ def process (task : AnalyzeTask) : MetaM AnalyzerResult := do
     res ← tryCatchRuntimeEx
       (do
         let config := {
-          maxHeartbeats := 5000000,
+          maxHeartbeats := declMaxHeartbeats,
           options := ← getOptions,
           fileName := ← getFileName,
           fileMap := ← getFileMap,
