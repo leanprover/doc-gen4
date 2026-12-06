@@ -110,7 +110,7 @@ def getName : ModuleMember → Name
 | docInfo i => i.getName
 | modDoc _ => Name.anonymous
 
-def getDocString : ModuleMember → Option (String ⊕ (VersoDocString × String))
+def getDocString : ModuleMember → Option DocString
 | docInfo i => i.getDocString
 | modDoc i => some (.inl i.doc)
 
