@@ -31,10 +31,39 @@ package test
 
 require «doc-gen4» from "$DOCGEN4_DIR"
 
+lean_lib CiteRole
 lean_lib VersoDoc
 EOF
 
+# A stand-in for Mathlib's `{cite "key"}[text]` role, whose payload doc-gen4 recognises by its type
+# name, `Mathlib.VersoRoles.Citation`.
+cat > "$TEST_DIR/CiteRole.lean" << 'EOF'
+import Lean.Elab.DocString
+open Lean Lean.Doc
+
+namespace Mathlib.VersoRoles
+structure Citation where
+  key : String
+deriving TypeName
+end Mathlib.VersoRoles
+
+@[doc_role]
+def cite (key : StrLit) (xs : TSyntaxArray `Lean.Doc.Parser.inline) : DocM (Inline ElabInline) := do
+  return .other (.custom (.mk (Mathlib.VersoRoles.Citation.mk key.getString))) (← xs.mapM elabInline)
+EOF
+
+mkdir -p "$TEST_DIR/docs"
+cat > "$TEST_DIR/docs/references.bib" << 'EOF'
+@book{tate1975,
+  author = {John Tate},
+  title = {Algorithm for determining the type of a singular fibre},
+  year = {1975}
+}
+EOF
+
 cat > "$TEST_DIR/VersoDoc.lean" << 'EOF'
+import CiteRole
+
 /-- A helper constant. -/
 def helper : Nat := 1
 
@@ -45,7 +74,7 @@ A paragraph with _emphasized_ and *bold* text, maths $`x^2` and $$`\sum_i i`, an
 
 A reference to {name}`helper`, one with a different spelling {name (full := Nat.succ)}`succ`, a term
 {lean}`helper + 1`, a tactic {tactic}`simp`, a module {module}`VersoDoc` and a
-[link](https://example.com/docs).
+[link](https://example.com/docs), and a citation {cite "tate1975"}[Tate's algorithm].
 
 * first item
 * second item
@@ -117,6 +146,8 @@ check_contains "$NATIVE" \
   '<code><a href="./tactics.html#Lean.Parser.Tactic.simp">simp</a></code>' \
   '<code><a href="./VersoDoc.html">VersoDoc</a></code>' \
   '<a href="https://example.com/docs">link</a>' \
+  '<a href="./references.html#ref_tate1975" title="John Tate.' \
+  'id="_backref_0">Tate'"'"'s algorithm</a>' \
   '<ul><li><p>first item</p></li><li><p>second item</p></li></ul>' \
   '<ol start="3"><li><p>third</p></li>' \
   '<pre><code>example : <a href="./VersoDoc.html#helper" title="helper : Nat">helper</a> = <span title="Nat">1</span> := <a href="./Init/Prelude.html#rfl" title="rfl.{u} {α : Sort u} {a : α} : a = a">rfl</a>' \
