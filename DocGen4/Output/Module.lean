@@ -182,16 +182,27 @@ def internalNav (members : Array Name) (moduleName : Name) : HtmlM Html := do
   }
 
 /--
+The signature table of a page with `DOCGEN_LINK_HOVERS=table`, as JSON in a `<script>` element, or
+nothing if the page links to no signatures. `<` is escaped so that no signature can end the element
+early.
+-/
+def signatureTableHtml (sigs : Array String) : Array Html :=
+  if sigs.isEmpty then #[] else
+  let json := (toJson sigs).compress.replace "<" "\\u003c"
+  #[.element "script" #[("type", "application/json"), ("id", "signature-table")] #[Html.raw json]]
+
+/--
 The main entry point to rendering the HTML for an entire module.
 -/
 def moduleToHtml (module : Process.Module) : HtmlM Html := withTheReader SiteBaseContext (setCurrentName module.name) do
   let relevantMembers := module.members.filter Process.ModuleMember.shouldRender
   let memberDocs ← relevantMembers.mapM (moduleMemberToHtml module.name)
   let memberNames := filterDocInfo relevantMembers.iter |>.map DocInfo.getName |>.toArray
-  templateLiftExtends (baseHtmlGenerator module.name.toString) <| pure #[
-    ← internalNav memberNames module.name,
+  let nav ← internalNav memberNames module.name
+  templateLiftExtends (baseHtmlGenerator module.name.toString) <| pure <| #[
+    nav,
     .element "main" #[] memberDocs
-  ]
+  ] ++ signatureTableHtml (← get).signatureTable
 
 end Output
 end DocGen4

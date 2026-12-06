@@ -15,7 +15,8 @@ serialize to disk.
 
 `RenderedCode` is a `TaggedText RenderedCode.Tag` that keeps only the information needed for HTML
 rendering: which tokens are declaration references (for linking), which are sorts (for linking to
-the foundational types page), and which are keywords or strings (for syntax highlighting). The
+the foundational types page), which are local variables (with their types, for hovers), and which are
+keywords or strings (for syntax highlighting). The
 conversion from `CodeWithInfos` to `RenderedCode` happens in `renderTagged` at the bottom of this
 file.
 
@@ -46,6 +47,8 @@ inductive RenderedCode.Tag where
   | const (name : Lean.Name)
   | sort (former : Option SortFormer)
   | otherExpr
+  /-- A local variable, with its pretty-printed type (empty if unknown). -/
+  | var (type : String)
 deriving BEq, Hashable, Repr
 
 instance : ToBinary RenderedCode.Tag where
@@ -58,6 +61,7 @@ instance : ToBinary RenderedCode.Tag where
     | .sort (some .prop), b => b.push 5
     | .sort (some .sort), b => b.push 6
     | .otherExpr, b => b.push 7
+    | .var type, b => b.push 8 |> ToBinary.serializer type
 
 instance : FromBinary RenderedCode.Tag where
   deserializer := do
@@ -70,6 +74,7 @@ instance : FromBinary RenderedCode.Tag where
     | 5 => return .sort (some .prop)
     | 6 => return .sort (some .sort)
     | 7 => return .otherExpr
+    | 8 => .var <$> FromBinary.deserializer
     | other => throw s!"Expected 0...8 for `Tag`, got {other}"
 
 partial instance [ToBinary α] : ToBinary (Lean.Widget.TaggedText α) where
@@ -240,16 +245,19 @@ private def tokenize (txt : String) : RenderedCode := Id.run do
 where
   kws := ["let", "fun", "do", "match", "with", "if", "then", "else", "break", "continue", "for", "in", "mut"]
 
+open Lean Elab in
 /--
 Convert `CodeWithInfos` (from Lean's pretty printer) to `RenderedCode`
-by extracting only the information needed for HTML rendering.
+by extracting only the information needed for HTML rendering. `varType` gives the type of a local
+variable, as shown when hovering over it; it receives the variable's context and its declaration.
 -/
-partial def renderTagged (doc : CodeWithInfos) : RenderedCode := Id.run do
+partial def renderTaggedWith [Monad m] (varType : ContextInfo → LocalContext → LocalDecl → m String)
+    (doc : CodeWithInfos) : m RenderedCode := do
   match doc with
   | .text txt =>
     return tokenize txt
   | .tag i t =>
-    let {ctx := _, info, children := _} := i.info.val
+    let {ctx, info, children := _} := i.info.val
     match info with
     | .ofTermInfo termInfo =>
       match termInfo.expr.consumeMData with
@@ -260,7 +268,17 @@ partial def renderTagged (doc : CodeWithInfos) : RenderedCode := Id.run do
             let (front, t, back) := splitWhitespaces t
             return .append #[.text front, .tag (.const n) (.text t), .text back]
           | _ =>
-            .tag (.const n) <$> renderTagged t
+            .tag (.const n) <$> renderTaggedWith varType t
+      | .fvar fvarId =>
+        let some decl := termInfo.lctx.find? fvarId
+          | return .tag .otherExpr (← renderTaggedWith varType t)
+        let type ← varType ctx termInfo.lctx decl
+        match t with
+          | .text t =>
+            let (front, t, back) := splitWhitespaces t
+            return .append #[.text front, .tag (.var type) (.text t), .text back]
+          | _ =>
+            .tag (.var type) <$> renderTaggedWith varType t
       | .sort _u =>
         match t with
         | .text t =>
@@ -275,9 +293,20 @@ partial def renderTagged (doc : CodeWithInfos) : RenderedCode := Id.run do
             restStr := " " ++ restStr
           return .append #[.tag (.sort sortFormer) (.text sortPrefix), .text restStr]
         | _ =>
-          .tag (.sort none) <$> renderTagged t
-      | _ => .tag .otherExpr <$> renderTagged t
-    | _ => .tag .otherExpr <$> renderTagged t
-  | .append xs => xs.mapM renderTagged <&> (·.foldl (init := .empty) (· ++ ·))
+          .tag (.sort none) <$> renderTaggedWith varType t
+      | _ => .tag .otherExpr <$> renderTaggedWith varType t
+    | _ => .tag .otherExpr <$> renderTaggedWith varType t
+  | .append xs => xs.mapM (renderTaggedWith varType) <&> (·.foldl (init := .empty) (· ++ ·))
+
+open Lean Elab in
+/--
+Convert `CodeWithInfos` (from Lean's pretty printer) to `RenderedCode`, recording the pretty-printed
+type of each local variable. A type that can't be printed is recorded as empty.
+-/
+def renderTagged (doc : CodeWithInfos) : IO RenderedCode :=
+  renderTaggedWith (doc := doc) fun ctx lctx decl => do
+    try
+      ctx.runMetaM lctx do return toString (← Meta.ppExpr decl.type)
+    catch _ => return ""
 
 end DocGen4

@@ -22,10 +22,10 @@ def baseHtmlGenerator (title : String) (site : Array Html) : BaseHtmlM Html := d
       #[]
   let root ← getRoot
   let linkHoverScript : Array Html :=
-    if (← getLinkHoverMode) == .fetch then
-      #[html%{<script type="module" src={s!"{root}link-hovers.js"}></script>}]
-    else
-      #[]
+    match (← getLinkHoverMode) with
+    | .fetch => #[html%{<script type="module" src={s!"{root}link-hovers.js"}></script>}]
+    | .table => #[html%{<script type="module" src={s!"{root}signatures.js"}></script>}]
+    | .inline | .none => #[]
   pure html%{
     <html lang="en">
       <head>

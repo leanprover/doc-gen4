@@ -139,7 +139,7 @@ structure SiteContext where
   versoRenderMode : VersoRenderMode := .markdown
   /--
   The plain-text signatures of declarations, for the hover titles of links in signatures. Only
-  loaded with `DOCGEN_LINK_HOVERS=inline` (see `loadLinkSignatures`); empty otherwise.
+  loaded with `DOCGEN_LINK_HOVERS=inline` or `table` (see `loadLinkSignatures`); empty otherwise.
   -/
   linkSignatures : Std.HashMap Name String := {}
 
@@ -155,6 +155,13 @@ structure SiteState where
   The errors occurred during the process.
   -/
   errors : String := ""
+  /--
+  With `DOCGEN_LINK_HOVERS=table`, the signatures the page links to, each once, in the order they
+  were first linked.
+  -/
+  signatureTable : Array String := #[]
+  /-- The position of each signature in `signatureTable`. -/
+  signatureIndex : Std.HashMap String Nat := {}
 
 def setCurrentName (name : Name) (ctx : SiteBaseContext) := {ctx with currentName := some name}
 
@@ -212,12 +219,29 @@ def getVersoRenderMode : HtmlM VersoRenderMode := do return (← read).versoRend
 def getLinkHoverMode : BaseHtmlM LinkHoverMode := do return (← read).linkHoverMode
 
 /--
-The hover title of a link to `name` in a signature: its signature with `DOCGEN_LINK_HOVERS=inline`,
-and nothing otherwise.
+The attribute that gives a link to `name` its signature on hover: with `DOCGEN_LINK_HOVERS=inline`, a
+`title` holding it, and with `table`, a `data-sig` holding its position in the page's signature table,
+which this adds it to on first use. The signature is `sig?` if given, as for a Verso docstring
+reference, which carries its own, and otherwise the one loaded from the database. Returns `none` in
+the other modes, or if there is no signature.
 -/
-def linkSignatureTitle (name : Name) : HtmlM (Option String) := do
-  if (← getLinkHoverMode) != .inline then return none
-  return (← read).linkSignatures[name]?
+def linkSignatureAttr? (name : Name) (sig? : Option String := none) :
+    HtmlM (Option (String × String)) := do
+  let mode ← getLinkHoverMode
+  unless mode.writesSignatures do return none
+  let sig := sig?.getD ((← read).linkSignatures[name]?.getD "")
+  if sig.isEmpty then return none
+  if mode == .inline then return some ("title", sig)
+  let st ← get
+  if let some i := st.signatureIndex[sig]? then return some ("data-sig", toString i)
+  let i := st.signatureTable.size
+  set { st with signatureTable := st.signatureTable.push sig, signatureIndex := st.signatureIndex.insert sig i }
+  return some ("data-sig", toString i)
+
+/-- The hover title of a variable of type `type` in a signature, with `DOCGEN_LINK_HOVERS=inline` or `table`. -/
+def varTypeTitle? (type : String) : HtmlM (Option String) := do
+  if type.isEmpty || !(← getLinkHoverMode).writesSignatures then return none
+  return some type
 
 /--
 If a template is meant to be extended because it for example only provides the
@@ -323,6 +347,7 @@ are used in documentation generation, notably JS and CSS ones.
   def instancesJs : String := include_str "../../static/instances.js"
   def importedByJs : String := include_str "../../static/importedBy.js"
   def linkHoversJs : String := include_str "../../static/link-hovers.js"
+  def signaturesJs : String := include_str "../../static/signatures.js"
   def findJs : String := include_str "../../static/find/find.js"
   def mathjaxConfigJs : String := include_str "../../static/mathjax-config.js"
 
@@ -462,7 +487,9 @@ Returns `(hasAnchor, html)` where `hasAnchor` indicates if the result contains a
 tracked to avoid creating nested anchors (which is invalid HTML).
 
 For `.const name` tags, the link target is found by `constNameToLink?`. If there is none, the code is
-wrapped in `<span class="fn">` with no link.
+wrapped in `<span class="fn">` with no link. A link's hover signature follows `DOCGEN_LINK_HOVERS` (see
+`linkSignatureAttr?`). A `.var` is wrapped in `<span class="fn">`, with its type as hover text in the
+`inline` and `table` modes.
 -/
 partial def renderedCodeToHtmlAux (code : RenderedCode) : HtmlM (Bool × Array Html) := do
   match code with
@@ -479,10 +506,9 @@ partial def renderedCodeToHtmlAux (code : RenderedCode) : HtmlM (Bool × Array H
       | some link =>
         if innerHasAnchor then
           return (true, innerHtml)
-        else if let some title ← linkSignatureTitle name then
-          return (true, #[html%{<a href={link} title={title}>{innerHtml}</a>}])
         else
-          return (true, #[html%{<a href={link}>{innerHtml}</a>}])
+          let attrs := #[("href", link)] ++ (← linkSignatureAttr? name).toArray
+          return (true, #[Html.element "a" attrs innerHtml])
       | none => return (innerHasAnchor, fn innerHtml)
     | .sort _ =>
       let link := s!"{← getRoot}foundational_types.html"
@@ -498,6 +524,9 @@ partial def renderedCodeToHtmlAux (code : RenderedCode) : HtmlM (Bool × Array H
     | .keyword => return (innerHasAnchor, innerHtml)
     | .string => return (innerHasAnchor, innerHtml)
     | .otherExpr => return (innerHasAnchor, fn innerHtml)
+    | .var type =>
+      let some title ← varTypeTitle? type | return (innerHasAnchor, fn innerHtml)
+      return (innerHasAnchor, #[Html.element "span" #[("class", "fn"), ("title", title)] innerHtml])
 where
   fn (html : Array Html) : Array Html := #[html%{<span class="fn">{html}</span>}]
 
@@ -513,7 +542,7 @@ information about what the identifiers mean, into an HTML object that links
 to as much information as possible.
 -/
 def infoFormatToHtml (i : CodeWithInfos) : HtmlM (Array Html) :=
-  renderedCodeToHtml (renderTagged i)
+  renderedCodeToHtml (renderTaggedWith (m := Id) (fun _ _ _ => "") i)
 
 def baseHtmlHeadDeclarations : BaseHtmlM (Array Html) := do
   return #[

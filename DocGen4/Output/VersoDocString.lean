@@ -48,16 +48,18 @@ private def withTitle (title : String) (attrs : Array (String × String)) : Arra
   if title.isEmpty then attrs else attrs.push ("title", title)
 
 /--
-The hover title of a reference to a declaration, given its signature `sig` and whether it is a link.
-Links carry the signature only with `DOCGEN_LINK_HOVERS=inline`: with `fetch`, `link-hovers.js` fetches
-it, and with `none` there is none. A reference that isn't a link keeps it unless hovers are off,
-since there is no page to fetch it from.
+The hover attributes of a reference to the declaration `name`, given its signature `sig` and whether
+it is a link. Links follow `DOCGEN_LINK_HOVERS` (see `linkSignatureAttr?`); with `fetch`,
+`link-hovers.js` fetches the signature, so they carry none. A reference that isn't a link has its
+signature as a title unless hovers are off, since there is no page to fetch it from.
 -/
-private def declTitle (sig : String) (isLink : Bool) : VersoM String := do
+private def declAttrs (name : Name) (sig : String) (isLink : Bool) : VersoM (Array (String × String)) := do
   match (← (getLinkHoverMode : BaseHtmlM LinkHoverMode)) with
-  | .inline => return sig
-  | .fetch => return if isLink then "" else sig
-  | .none => return ""
+  | .none => return #[]
+  | .fetch => return if isLink then #[] else withTitle sig #[]
+  | .inline | .table =>
+    if isLink then return (← (linkSignatureAttr? name (if sig.isEmpty then none else some sig) : HtmlM _)).toArray
+    return withTitle sig #[]
 
 /-- Renders highlighted Lean code. Constants are linked unless `inLink` is set. -/
 def hlCodeToHtml (inLink : Bool) (code : HlCode) : VersoM (Array Html) := do
@@ -68,8 +70,8 @@ def hlCodeToHtml (inLink : Bool) (code : HlCode) : VersoM (Array Html) := do
     | some (.const name sig) | some (.field name sig) =>
       match (← if inLink then pure none else constNameToLink? name) with
       | some link =>
-        out := out.push (Html.element "a" (withTitle (← declTitle sig true) #[("href", link)]) #[Html.text s])
-      | none => out := out.push (Html.element "span" (withTitle (← declTitle sig false) #[]) #[Html.text s])
+        out := out.push (Html.element "a" (#[("href", link)] ++ (← declAttrs name sig true)) #[Html.text s])
+      | none => out := out.push (Html.element "span" (← declAttrs name sig false) #[Html.text s])
     | some (.var _ type) =>
       out := out.push (Html.element "span" (withTitle type #[("class", "var")]) #[Html.text s])
     | some (.option _ declName) =>
@@ -148,7 +150,7 @@ partial def elemToHtml (funName : String) (inLink : Bool) (e : DocInline)
   match e with
   | .declRef name sig =>
     let href? ← constNameToLink? name
-    refToHtml funName inLink href? (withTitle (← declTitle sig (href?.isSome && !inLink)) #[]) content
+    refToHtml funName inLink href? (← declAttrs name sig (href?.isSome && !inLink)) content
   | .moduleRef name =>
     let href? ← if (← getResult).moduleNames.contains name then
         some <$> (moduleNameToLink name : BaseHtmlM String)

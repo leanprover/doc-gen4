@@ -499,12 +499,12 @@ structure LinkingContext where
 
 /--
 Loads the plain-text signature of every declaration in the database, for the hover titles of links
-in signatures (`DOCGEN_LINK_HOVERS=inline`).
+in signatures (`DOCGEN_LINK_HOVERS=inline` or `table`).
 
 A documented declaration's signature is assembled from its name, its binders and its type, so it
 reads like the declaration's header on its own page. An external declaration (see
 `recordExternals`) has no binders or type in the database: its row's `type` holds its whole
-signature as plain text instead, when the externals were recorded with inline hovers, and is empty
+signature as plain text instead, when the externals were recorded with inline or table hovers, and is empty
 otherwise, in which case the declaration gets no title.
 -/
 def loadLinkSignatures (dbFile : System.FilePath) : IO (Std.HashMap Name String) := do

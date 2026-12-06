@@ -36,8 +36,8 @@ structure ExternalDecl where
   /-- The docstring, recorded only for projection functions. -/
   doc? : Option String
   /--
-  The signature as plain text, recorded only with `DOCGEN_LINK_HOVERS=inline`, for the hover titles
-  of links to the declaration.
+  The signature as plain text, recorded only with `DOCGEN_LINK_HOVERS=inline` or `table`, for the
+  hover titles of links to the declaration.
   -/
   signature? : Option String := none
 
@@ -153,7 +153,7 @@ def recordExternals (values : DocstringValues) (roots localRoots : Array Name)
     fileName := default,
     fileMap := default,
   }
-  let signatures := (← linkHoverMode) == .inline
+  let signatures := (← linkHoverMode).writesSignatures
   let info ← Prod.fst <$> (collectExternals isExternal signatures).toIO config { env := env } {} {}
   let dataDir := buildDir / "doc-data"
   let coreRoots := [`Init, `Std, `Lake, `Lean]
@@ -187,7 +187,7 @@ def recordExternals (values : DocstringValues) (roots localRoots : Array Name)
         db.saveImport modStr imported.module
       let mut pos : Int64 := 0
       for decl in info.decls[i]! do
-        -- With inline hovers, the type column holds the whole signature (see `loadLinkSignatures`).
+        -- With inline or table hovers, the type column holds the whole signature (see `loadLinkSignatures`).
         let type := decl.signature?.map RenderedCode.ofString |>.getD RenderedCode.empty
         db.saveNameOnly modStr pos "external" decl.name type decl.declarationRange
         if let some doc := decl.doc? then

@@ -423,6 +423,7 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
     basePath / "instances.js",
     basePath / "importedBy.js",
     basePath / "link-hovers.js",
+    basePath / "signatures.js",
     basePath / "index.html",
     basePath / "404.html",
     basePath / "navbar.html",

@@ -250,7 +250,7 @@ def prettyPrintTerm (expr : Expr) : MetaM RenderedCode := do
     fileMap := default,
     ngen := ← getNGen
   }
-  return renderTagged (← tagCodeInfos ctx infos tt)
+  renderTagged (← tagCodeInfos ctx infos tt)
 
 def isInstance (declName : Name) : MetaM Bool := do
   return (instanceExtension.getState (← getEnv)).instanceNames.contains declName
