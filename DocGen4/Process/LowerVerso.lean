@@ -107,6 +107,31 @@ def tactic : InlineLowering := fun val content => do
   let some d := val.get? Data.Tactic | return none
   wrapI (.tacticRef d.name) content
 
+/--
+The payload of Mathlib's {lit}`{cite "key"}[text]` role, `Mathlib.VersoRoles.Citation`. doc-gen4 does
+not depend on Mathlib, so this mirrors that structure: the same single `String` field, under the same
+type name, so that `Dynamic.get?` recognizes Mathlib's values.
+-/
+structure MathlibCitation where
+  /-- The citation key in the bibliography. -/
+  key : String
+
+private unsafe def mathlibCitationTypeNameImpl : TypeName MathlibCitation :=
+  TypeName.mk _ `Mathlib.VersoRoles.Citation
+
+@[implemented_by mathlibCitationTypeNameImpl]
+private opaque mathlibCitationTypeName : TypeName MathlibCitation
+
+instance : TypeName MathlibCitation := mathlibCitationTypeName
+
+/--
+A citation made with Mathlib's {lit}`{cite "key"}[text]` role becomes a link to the bibliography
+entry, which the HTML output renders as a citation with a back-reference.
+-/
+def mathlibCitation : InlineLowering := fun val content => do
+  let some c := val.get? MathlibCitation | return none
+  pure (some #[.link content s!"references.html#ref_{c.key}"])
+
 /-- Conv tactics aren't listed on the tactics page, so there's nothing to link to. -/
 def convTactic : InlineLowering := fun val content => do
   let some _ := val.get? Data.ConvTactic | return none
@@ -171,7 +196,8 @@ def builtinInlineLowerings : NameMap InlineLowering :=
     (``Data.Attributes, Builtin.classed "attr" ``Data.Attributes),
     (``Data.Attribute, Builtin.classed "attr" ``Data.Attribute),
     (``Data.SyntaxCat, Builtin.classed "syntax_cat" ``Data.SyntaxCat),
-    (``Data.Syntax, Builtin.classed "syntax" ``Data.Syntax)
+    (``Data.Syntax, Builtin.classed "syntax" ``Data.Syntax),
+    (`Mathlib.VersoRoles.Citation, Builtin.mathlibCitation)
   ].foldl (init := {}) fun m (n, h) => m.insert n h
 
 /-- The built-in block lowerings, keyed by the element's type name. -/
