@@ -123,8 +123,6 @@ nav { line-height: normal; }
 }
 
 [data-theme="dark"] {
-    color-scheme: dark;
-
     --header-bg: #111010;
     --body-bg: #171717;
     --code-bg: #363333;
@@ -456,6 +454,20 @@ nav {
     font-size: 85%;
 }
 
+/*
+ * Collapsed navbar sections are hidden with `display: none` instead of the
+ * browser's default `<details>` hiding ("hidden until found"), which keeps
+ * their contents searchable: Ctrl+F matched module names inside collapsed
+ * sections and unfolded them while stepping through the results (#401).
+ * Expansion is driven by the `open` attribute (user toggles, `nav.js`,
+ * `expand-nav.js`), so all of that behavior is unchanged; only find-in-page
+ * (and other "hidden until found" consumers) no longer sees collapsed
+ * sections.
+ */
+.nav details.nav_sect:not([open]) > *:not(summary) {
+    display: none;
+}
+
 .nav .nav_file {
     display: inline-block;
 }
@@ -727,6 +739,7 @@ pre code { padding: 0 0; }
 
 .structure_field_doc {
     text-indent: 0;
+    margin-left: 2ex;
     font-family: 'Lato Medium';
     font-size: 17px;
 }
@@ -833,4 +846,9 @@ a:hover {
     padding-top: 2em;
     margin-top: 2em;
     margin-bottom: 2em;
+}
+
+/* Verso generates list items as `<li><p>...</p></li>` (a loose list); make the first paragraph inline so it lays out like the text in `<li>...</li>`. */
+li > p:first-child {
+  display: inline;
 }
