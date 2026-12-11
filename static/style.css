@@ -123,6 +123,8 @@ nav { line-height: normal; }
 }
 
 [data-theme="dark"] {
+    color-scheme: dark;
+
     --header-bg: #111010;
     --body-bg: #171717;
     --code-bg: #363333;
@@ -739,7 +741,6 @@ pre code { padding: 0 0; }
 
 .structure_field_doc {
     text-indent: 0;
-    margin-left: 2ex;
     font-family: 'Lato Medium';
     font-size: 17px;
 }
