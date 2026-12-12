@@ -9,7 +9,9 @@
 #   * a rebuild with no change leaves the build up to date;
 #   * a change in one library leaves the docs of the other libraries up to date;
 #   * building the docInfo facet again for unchanged modules leaves the HTML
-#     up to date.
+#     up to date;
+#   * a change in the bibliography reaches the HTML and leaves the docInfo
+#     markers up to date.
 #
 # Usage: run from the doc-gen4 repo root (or pass it as $1).
 #   ./test/test-multi-lib-docs.sh
@@ -190,5 +192,52 @@ for marker in LibA.doc LibA.Basic.doc; do
   fi
 done
 check_up_to_date LibA
+
+# --- Phase 8: change the bibliography, ensure that only the HTML is generated again ---
+
+check_bibliography_change() {
+  local title="$1"
+  if (cd "$TEST_DIR" && lake build LibA:docInfo LibB:docInfo LibC:docInfo --no-build); then
+    echo "OK: the docInfo markers are up to date after the bibliography change"
+  else
+    echo "FAIL: the bibliography change put the docInfo markers out of date"
+    exit 1
+  fi
+  if (cd "$TEST_DIR" && lake build LibA:docs --no-build); then
+    echo "FAIL: LibA:docs is still up to date after the bibliography change"
+    exit 1
+  else
+    echo "OK: LibA:docs is out of date after the bibliography change"
+  fi
+  (cd "$TEST_DIR" && lake build LibA:docs)
+  if grep -q "$title" "$DOC_DIR/references.html"; then
+    echo "OK: the references page shows \"$title\""
+  else
+    echo "FAIL: the references page does not show \"$title\""
+    exit 1
+  fi
+}
+
+echo "=== Adding a bibliography and building LibA:docs again ==="
+mkdir -p "$TEST_DIR/docs"
+cat > "$TEST_DIR/docs/references.bib" << 'EOF'
+@misc{first2026,
+  author = {Doe, Jane},
+  title = {The First Test Reference},
+  year = {2026}
+}
+EOF
+check_bibliography_change "The First Test Reference"
+
+echo "=== Adding a bibliography entry and building LibA:docs again ==="
+cat >> "$TEST_DIR/docs/references.bib" << 'EOF'
+
+@misc{second2026,
+  author = {Doe, Jane},
+  title = {The Second Test Reference},
+  year = {2026}
+}
+EOF
+check_bibliography_change "The Second Test Reference"
 
 echo "SUCCESS: All three libraries have HTML documentation"
