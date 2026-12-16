@@ -232,7 +232,6 @@ target bibPrepass : FilePath := do
 
 def coreTarget (component : Lean.Name) : FetchM (Job FilePath) := do
   let exeJob ← «doc-gen4».fetch
-  let bibPrepassJob ← bibPrepass.fetch
   let buildDir := (← getRootPackage).buildDir
   -- Building the core targets adds their information to the database file. While it would be
   -- possible to hash just the relevant content of the database (e.g. using SQLite's SHA3 module)
@@ -240,16 +239,15 @@ def coreTarget (component : Lean.Name) : FetchM (Job FilePath) := do
   -- a marker file whose content is the hash of the dependency trace, so that the steps that depend
   -- on the marker run again when the inputs change.
   let markerFile := buildDir / "doc-data" / s!"core-{component}.doc"
-  bibPrepassJob.bindM fun _ => do
-    exeJob.mapM fun exeFile => do
-      buildFileUnlessUpToDate' markerFile do
-        proc {
-          cmd := exeFile.toString
-          args := #["genCore", "--build", buildDir.toString, component.toString, "api-docs.db"]
-          env := ← getAugmentedEnv
-        }
-        writeMarker markerFile
-      return markerFile
+  exeJob.mapM fun exeFile => do
+    buildFileUnlessUpToDate' markerFile do
+      proc {
+        cmd := exeFile.toString
+        args := #["genCore", "--build", buildDir.toString, component.toString, "api-docs.db"]
+        env := ← getAugmentedEnv
+      }
+      writeMarker markerFile
+    return markerFile
 
 /--
 Populates the database with documentation data for core Lean. Returns a set of marker files that
@@ -269,7 +267,6 @@ The marker file participates in Lake's dependency tracking, allowing for increme
 -/
 module_facet docInfo (mod) : FilePath := do
   let exeJob ← «doc-gen4».fetch
-  let bibPrepassJob ← bibPrepass.fetch
   let coreJob ← coreDocs.fetch
   let modJob ← mod.irArts.fetch
   -- Build all documentation for imported modules
@@ -285,19 +282,18 @@ module_facet docInfo (mod) : FilePath := do
   let markerFile := buildDir / "doc-data" / s!"{mod.name}.doc"
   coreJob.bindM fun _ => do
     depDocJobs.bindM fun _ => do
-      bibPrepassJob.bindM fun _ => do
-        exeJob.bindM fun exeFile => do
-          modJob.bindM fun _ => do
-            let uriJob ← fetch <| mod.facet `srcUri
-            uriJob.mapM fun srcUri => do
-              buildFileUnlessUpToDate' markerFile do
-                proc {
-                  cmd := exeFile.toString
-                  args := #["single", "--build", buildDir.toString, mod.name.toString, "api-docs.db", srcUri]
-                  env := ← getAugmentedEnv
-                }
-                writeMarker markerFile
-              return markerFile
+      exeJob.bindM fun exeFile => do
+        modJob.bindM fun _ => do
+          let uriJob ← fetch <| mod.facet `srcUri
+          uriJob.mapM fun srcUri => do
+            buildFileUnlessUpToDate' markerFile do
+              proc {
+                cmd := exeFile.toString
+                args := #["single", "--build", buildDir.toString, mod.name.toString, "api-docs.db", srcUri]
+                env := ← getAugmentedEnv
+              }
+              writeMarker markerFile
+            return markerFile
 
 /--
 Populates the database with information for all modules in a library.
