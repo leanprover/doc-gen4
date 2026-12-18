@@ -81,6 +81,11 @@ structure Info extends NameInfo where
   -/
   sorried : Bool := false
   /--
+  Whether this declaration depends on `sorryAx`, directly or transitively
+  through other declarations (as reported by `Lean.collectAxioms`).
+  -/
+  dependsOnSorryAx : Bool := false
+  /--
   Whether this info item should be rendered
   -/
   render : Bool := true
@@ -144,12 +149,12 @@ structure InstanceInfo extends DefinitionInfo where
   deriving Inhabited
 
 /--
-Information about a constructor of an inductive type
+Information about a constructor of an inductive type.
 -/
 abbrev ConstructorInfo := Info
 
 /--
-Information about an `inductive` declaration
+Information about an `inductive` declaration.
 -/
 structure InductiveInfo extends Info where
   /--

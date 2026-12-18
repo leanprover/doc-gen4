@@ -148,7 +148,7 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
   let lookupRenderStmt ← sqlite.prepare "SELECT render FROM name_info WHERE module_name = ? AND position = ?"
   let loadStructCtorStmt ← sqlite.prepare "SELECT name, type, ctor_position FROM structure_constructors WHERE module_name = ? AND position = ?"
   let loadCtorPosStmt ← sqlite.prepare "SELECT c.position FROM constructors c WHERE c.module_name = ? AND c.type_position = ? ORDER BY c.position"
-  let loadCtorInfoStmt ← sqlite.prepare "SELECT name, type, sorried, render FROM name_info WHERE module_name = ? AND position = ?"
+  let loadCtorInfoStmt ← sqlite.prepare "SELECT name, type, sorried, sorry_dep, render FROM name_info WHERE module_name = ? AND position = ?"
   let readAxiomStmt ← sqlite.prepare "SELECT is_unsafe FROM axioms WHERE module_name = ? AND position = ?"
   let readOpaqueStmt ← sqlite.prepare "SELECT safety FROM opaques WHERE module_name = ? AND position = ?"
   let readDefinitionStmt ← sqlite.prepare "SELECT is_unsafe, hints, is_noncomputable FROM definitions WHERE module_name = ? AND position = ?"
@@ -162,10 +162,10 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
   let buildNameInfoStmt ← sqlite.prepare "SELECT name, module_name FROM name_info"
   let buildInternalNamesStmt ← sqlite.prepare "SELECT name, target_module FROM internal_names"
   let loadModuleMembersStmt ← sqlite.prepare
-    "SELECT position, kind, name, type, sorried, render, NULL as mod_doc \
+    "SELECT position, kind, name, type, sorried, sorry_dep, render, NULL as mod_doc \
      FROM name_info WHERE module_name = ? \
      UNION ALL \
-     SELECT position, NULL, NULL, NULL, 0, 0, text \
+     SELECT position, NULL, NULL, NULL, 0, 0, 0, text \
      FROM module_docs_markdown WHERE module_name = ? \
      ORDER BY position"
   let loadTacticsStmt ← sqlite.prepare "SELECT internal_name, user_name, doc_string FROM tactics WHERE module_name = ?"
@@ -270,14 +270,14 @@ private def ReadStmts.loadDeclarationRange (s : ReadStmts) (moduleName : String)
   return none
 
 open Lean SQLite.Blob in
-private def ReadStmts.loadInfo (s : ReadStmts) (moduleName : String) (position : Int64) (name : Name) (typeBlob : ByteArray) (sorried : Bool) (render : Bool) : IO Process.Info := do
+private def ReadStmts.loadInfo (s : ReadStmts) (moduleName : String) (position : Int64) (name : Name) (typeBlob : ByteArray) (sorried : Bool) (sorryDep : Bool) (render : Bool) : IO Process.Info := do
   let type ← readRenderedCode typeBlob
   let doc ← s.loadDocstring moduleName position
   let args ← s.loadArgs moduleName position
   let attrs ← s.loadAttrs moduleName position
   let some declRange ← s.loadDeclarationRange moduleName position
     | throw <| IO.userError s!"Missing declaration range for {name}"
-  return { name, type, doc, args, declarationRange := declRange, attrs, sorried, render }
+  return { name, type, doc, args, declarationRange := declRange, attrs, sorried, dependsOnSorryAx := sorryDep, render }
 
 open Lean SQLite.Blob in
 private def ReadStmts.loadEquations (s : ReadStmts) (moduleName : String) (position : Int64) : IO (Option (Array RenderedCode) × Bool) := withDbContext "read:definition_equations" do
@@ -432,9 +432,10 @@ private def ReadStmts.loadConstructors (s : ReadStmts) (moduleName : String) (po
       let name := (← s.loadCtorInfoStmt.columnText 0).toName
       let typeBlob ← s.loadCtorInfoStmt.columnBlob 1
       let sorried := (← s.loadCtorInfoStmt.columnInt64 2) != 0
-      let render := (← s.loadCtorInfoStmt.columnInt64 3) != 0
+      let sorryDep := (← s.loadCtorInfoStmt.columnInt64 3) != 0
+      let render := (← s.loadCtorInfoStmt.columnInt64 4) != 0
       done s.loadCtorInfoStmt
-      let info ← s.loadInfo moduleName ctorPos name typeBlob sorried render
+      let info ← s.loadInfo moduleName ctorPos name typeBlob sorried sorryDep render
       ctors := ctors ++ [info]
     else
       done s.loadCtorInfoStmt
@@ -442,8 +443,8 @@ private def ReadStmts.loadConstructors (s : ReadStmts) (moduleName : String) (po
 
 open Lean SQLite.Blob in
 private def ReadStmts.loadDocInfo (s : ReadStmts) (moduleName : String) (position : Int64) (kind : String)
-    (name : Name) (typeBlob : ByteArray) (sorried : Bool) (render : Bool) : IO (Option Process.DocInfo) := do
-  let info ← s.loadInfo moduleName position name typeBlob sorried render
+    (name : Name) (typeBlob : ByteArray) (sorried : Bool) (sorryDep : Bool) (render : Bool) : IO (Option Process.DocInfo) := do
+  let info ← s.loadInfo moduleName position name typeBlob sorried sorryDep render
   match kind with
   | "axiom" => readAxiom info
   | "theorem" => return some <| .theoremInfo { toInfo := info }
@@ -609,7 +610,7 @@ private def ReadStmts.loadModule (s : ReadStmts) (moduleName : Name) : IO Proces
     let position ← s.loadModuleMembersStmt.columnInt64 0
     if (← s.loadModuleMembersStmt.columnNull 1) then
       -- Module docstrings (kind column is NULL)
-      let doc ← s.loadModuleMembersStmt.columnText 6
+      let doc ← s.loadModuleMembersStmt.columnText 7
       match (← s.loadDeclarationRange modNameStr position) with
       | some declRange => members := members.push (.modDoc { doc, declarationRange := declRange })
       | none => IO.eprintln s!"warning: missing declaration range for module docstring at position {position} in module '{modNameStr}'; skipping"
@@ -619,8 +620,9 @@ private def ReadStmts.loadModule (s : ReadStmts) (moduleName : Name) : IO Proces
       let name := (← s.loadModuleMembersStmt.columnText 2).toName
       let typeBlob ← s.loadModuleMembersStmt.columnBlob 3
       let sorried := (← s.loadModuleMembersStmt.columnInt64 4) != 0
-      let render := (← s.loadModuleMembersStmt.columnInt64 5) != 0
-      match (← s.loadDocInfo modNameStr position kind name typeBlob sorried render) with
+      let sorryDep := (← s.loadModuleMembersStmt.columnInt64 5) != 0
+      let render := (← s.loadModuleMembersStmt.columnInt64 6) != 0
+      match (← s.loadDocInfo modNameStr position kind name typeBlob sorried sorryDep render) with
       | some docInfo => members := members.push (.docInfo docInfo)
       | none => IO.eprintln s!"warning: failed to load declaration '{name}' (kind '{kind}') at position {position} in module '{modNameStr}'; skipping"
   done s.loadModuleMembersStmt

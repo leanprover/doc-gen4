@@ -48,6 +48,9 @@ def docInfoHeader (doc : DocInfo) : HtmlM Html := do
   if doc.getSorried then
     nodes := nodes.push
       html%{<span class="decl_name" title="declaration uses 'sorry'"> {link} </span>}
+  else if doc.getDependsOnSorryAx then
+    nodes := nodes.push
+      html%{<span class="decl_name" title="declaration depends on 'sorry'"> {link} </span>}
   else
     nodes := nodes.push html%{<span class="decl_name"> {link} </span>}
   for arg in doc.getArgs do
@@ -96,7 +99,9 @@ def docInfoToHtml (module : Name) (doc : DocInfo) : HtmlM Html := do
   -- custom decoration (e.g., verification badges from external tools)
   let decorator ← getDeclarationDecorator
   let decoratorHtml := decorator module doc.getName doc.getKind
-  let cssClass := "decl" ++ if doc.getSorried then " sorried" else ""
+  let cssClass := "decl"
+    ++ (if doc.getSorried then " sorried" else "")
+    ++ (if !doc.getSorried && doc.getDependsOnSorryAx then " sorry_dep" else "")
   pure html%{
     <div class={cssClass} id={doc.getName.toString}>
       <div class={doc.getKind}>
