@@ -105,7 +105,7 @@ def getAttrs : DocInfo → Array String
 | classInductiveInfo i => i.attrs
 | ctorInfo i => i.attrs
 
-def getDocString : DocInfo → Option (String ⊕ (VersoDocString × String))
+def getDocString : DocInfo → Option DocString
 | axiomInfo i => i.doc
 | theoremInfo i => i.doc
 | opaqueInfo i => i.doc
@@ -118,9 +118,7 @@ def getDocString : DocInfo → Option (String ⊕ (VersoDocString × String))
 | ctorInfo i => i.doc
 
 def getMarkdownDocString (i : DocInfo) : Option String :=
-  i.getDocString.map fun
-    | .inl md => md
-    | .inr (_, md) => md
+  i.getDocString.map DocString.markdown
 
 def shouldRender : DocInfo → Bool
 | axiomInfo i => i.render
