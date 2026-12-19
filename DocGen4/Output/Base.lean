@@ -6,6 +6,8 @@ Authors: Henrik Böving
 import Lean.Data.Html
 import DocGen4.Process
 import DocGen4.RenderedCode
+import DocGen4.LocalRoots
+import DocGen4.LinkHovers
 
 namespace DocGen4.Output
 
@@ -69,6 +71,33 @@ structure SiteBaseContext where
   The list of references, as an array.
   -/
   refs : Array BibItem
+  /--
+  Fallback base URL of a documentation site for this project's dependencies, e.g. Mathlib's
+  `https://leanprover-community.github.io/mathlib4_docs`. Set via the `DOCGEN_DEPS_DOCS_URL`
+  environment variable. Per-module-root overrides can be supplied in `depsDocsUrls`.
+  -/
+  depsDocsUrl? : Option String := none
+  /--
+  Per-module-root dependency documentation URLs, set via the `DOCGEN_DEPS_DOCS_URLS`
+  environment variable. For example, `#[(`Mathlib, "https://..."), (`Batteries, "https://...")]`
+  sends references into each dependency's own documentation site. These mappings take precedence
+  over `depsDocsUrl?`.
+  -/
+  depsDocsUrls : Array (Name × String) := #[]
+  /--
+  The top-level module namespaces that belong to *this* project, e.g. `#[`TauCeti]`. Set via
+  the `DOCGEN_LOCAL_MODULE_ROOTS` environment variable (comma-separated). A module is
+  "external" when this array is non-empty and the module's root is not one of these: its pages
+  are not generated and references to it link to the matching entry in `depsDocsUrls`, or to
+  `depsDocsUrl?` as a fallback. Empty (the default) means every module is local, reproducing the
+  previous behaviour.
+  -/
+  localModuleRoots : Array Name := #[]
+  /--
+  How declaration links show the signature of their target on hover. Set from the
+  `DOCGEN_LINK_HOVERS` environment variable.
+  -/
+  linkHoverMode : LinkHoverMode := .fetch
 
 /--
 Declaration decorator function type: given a module name, declaration name, and declaration kind,
@@ -104,6 +133,15 @@ structure SiteContext where
   Defaults to producing no extra HTML.
   -/
   declarationDecorator : DeclarationDecoratorFn := defaultDeclarationDecorator
+  /--
+  How Verso docstrings are rendered. Set from the `DOCGEN_VERSO_RENDER` environment variable.
+  -/
+  versoRenderMode : VersoRenderMode := .markdown
+  /--
+  The plain-text signatures of declarations, for the hover titles of links in signatures. Only
+  loaded with `DOCGEN_LINK_HOVERS=inline` or `table` (see `loadLinkSignatures`); empty otherwise.
+  -/
+  linkSignatures : Std.HashMap Name String := {}
 
 /--
 The writable state used in the `HtmlM` monad for HTML templating.
@@ -117,6 +155,13 @@ structure SiteState where
   The errors occurred during the process.
   -/
   errors : String := ""
+  /--
+  With `DOCGEN_LINK_HOVERS=table`, the signatures the page links to, each once, in the order they
+  were first linked.
+  -/
+  signatureTable : Array String := #[]
+  /-- The position of each signature in `signatureTable`. -/
+  signatureIndex : Std.HashMap String Nat := {}
 
 def setCurrentName (name : Name) (ctx : SiteBaseContext) := {ctx with currentName := some name}
 
@@ -170,6 +215,33 @@ def getCurrentName : BaseHtmlM (Option Name) := do return (← read).currentName
 def getResult : HtmlM AnalyzerResult := do return (← read).result
 def getSourceUrl (module : Name) (range : Option DeclarationRange): HtmlM String := do return (← read).sourceLinker module range
 def getDeclarationDecorator : HtmlM DeclarationDecoratorFn := do return (← read).declarationDecorator
+def getVersoRenderMode : HtmlM VersoRenderMode := do return (← read).versoRenderMode
+def getLinkHoverMode : BaseHtmlM LinkHoverMode := do return (← read).linkHoverMode
+
+/--
+The attribute that gives a link to `name` its signature on hover: with `DOCGEN_LINK_HOVERS=inline`, a
+`title` holding it, and with `table`, a `data-sig` holding its position in the page's signature table,
+which this adds it to on first use. The signature is `sig?` if given, as for a Verso docstring
+reference, which carries its own, and otherwise the one loaded from the database. Returns `none` in
+the other modes, or if there is no signature.
+-/
+def linkSignatureAttr? (name : Name) (sig? : Option String := none) :
+    HtmlM (Option (String × String)) := do
+  let mode ← getLinkHoverMode
+  unless mode.writesSignatures do return none
+  let sig := sig?.getD ((← read).linkSignatures[name]?.getD "")
+  if sig.isEmpty then return none
+  if mode == .inline then return some ("title", sig)
+  let st ← get
+  if let some i := st.signatureIndex[sig]? then return some ("data-sig", toString i)
+  let i := st.signatureTable.size
+  set { st with signatureTable := st.signatureTable.push sig, signatureIndex := st.signatureIndex.insert sig i }
+  return some ("data-sig", toString i)
+
+/-- The hover title of a variable of type `type` in a signature, with `DOCGEN_LINK_HOVERS=inline` or `table`. -/
+def varTypeTitle? (type : String) : HtmlM (Option String) := do
+  if type.isEmpty || !(← getLinkHoverMode).writesSignatures then return none
+  return some type
 
 /--
 If a template is meant to be extended because it for example only provides the
@@ -181,12 +253,67 @@ def templateExtends {α β} {m} [Bind m] (base : α → m β) (new : m α) : m �
 
 def templateLiftExtends {α β} {m n} [Bind m] [MonadLiftT n m] (base : α → n β) (new : m α) : m β :=
   new >>= (monadLift ∘ base)
+/-- Whether `s` is the suffix of an eliminator that Lean generates for an inductive type. -/
+def isAutoGeneratedSuffix (s : String) : Bool :=
+  s == "rec" || s == "recOn" || s == "casesOn" || s == "noConfusion" ||
+  s == "noConfusionType" || s == "below" || s == "brecOn"
+
 /--
-Returns the doc-gen4 link to a module name.
+Percent-encodes `s` for use as a URL query parameter value, like JavaScript's `encodeURIComponent`.
 -/
-def moduleNameToLink (n : Name) : BaseHtmlM String := do
+def encodeURIComponent (s : String) : String :=
+  let hexDigit (n : Nat) : Char := if n < 10 then Char.ofNat (48 + n) else Char.ofNat (55 + n)
+  s.toUTF8.foldl (init := "") fun acc b =>
+    let c := Char.ofNat b.toNat
+    if b < 128 && (c.isAlphanum || c == '-' || c == '_' || c == '.' || c == '~' || c == '!' ||
+        c == '*' || c == '\'' || c == '(' || c == ')') then
+      acc.push c
+    else
+      acc.push '%' |>.push (hexDigit (b.toNat / 16)) |>.push (hexDigit (b.toNat % 16))
+
+/-- The configured documentation URL for `mod`, before URL normalization. -/
+def SiteBaseContext.depsDocsUrlFor? (ctx : SiteBaseContext) (mod : Name) : Option String :=
+  match ctx.depsDocsUrls.find? (fun (root, _) => root == mod.getRoot) with
+  | some (_, url) => some url
+  | none => ctx.depsDocsUrl?
+
+/--
+The base URL of the dependency documentation site for `mod`, with a trailing slash removed, or
+`none` when no per-root mapping or fallback URL is configured.
+-/
+def depsDocsBaseUrl? (mod : Name) : BaseHtmlM (Option String) := do
+  match (← read).depsDocsUrlFor? mod with
+  | some url => return some (if url.endsWith "/" then (url.dropEnd 1).copy else url)
+  | none => return none
+
+/--
+Whether `mod` belongs to an external dependency rather than to this project, and therefore
+should be linked to `depsDocsUrl?` instead of documented locally. A module is external only
+when `localModuleRoots` is non-empty (interproject linking enabled) and the module's root
+namespace is not among them.
+-/
+def moduleIsExternal (mod : Name) : BaseHtmlM Bool :=
+  return isExternalModule (← read).localModuleRoots mod
+
+/-- The relative on-site path for a module, e.g. `../Foo/Bar.html`. -/
+def moduleOnSitePath (n : Name) : BaseHtmlM String := do
   let parts := n.components.map (Name.toString (escape := False))
   return (← getRoot) ++ (parts.intersperse "/").foldl (· ++ ·) "" ++ ".html"
+
+/--
+Returns the doc-gen4 link to a module name. For a module belonging to an external dependency
+(see `moduleIsExternal`), this points at the configured dependency documentation site; for a
+local module it is a relative on-site link, as before.
+-/
+def moduleNameToLink (n : Name) : BaseHtmlM String := do
+  if ← moduleIsExternal n then
+    match ← depsDocsBaseUrl? n with
+    | some base =>
+      let parts := n.components.map (Name.toString (escape := False))
+      return base ++ "/" ++ (parts.intersperse "/").foldl (· ++ ·) "" ++ ".html"
+    | none => moduleOnSitePath n
+  else
+    moduleOnSitePath n
 
 /--
 Returns the HTML doc-gen4 link to a module name.
@@ -219,17 +346,32 @@ are used in documentation generation, notably JS and CSS ones.
   def searchJs : String := include_str "../../static/search.js"
   def instancesJs : String := include_str "../../static/instances.js"
   def importedByJs : String := include_str "../../static/importedBy.js"
+  def linkHoversJs : String := include_str "../../static/link-hovers.js"
+  def signaturesJs : String := include_str "../../static/signatures.js"
   def findJs : String := include_str "../../static/find/find.js"
   def mathjaxConfigJs : String := include_str "../../static/mathjax-config.js"
 
 end Static
 
 /--
-Returns the doc-gen4 link to a declaration name.
+Returns the doc-gen4 link to a declaration name. When the declaration lives in an external
+dependency module (see `moduleIsExternal`), the link goes to the dependency documentation
+site's `/find` resolver, which looks the declaration up by name, so that it is robust to the
+dependency's docs being built from a slightly different revision than the one linked against.
+Otherwise it is a local relative link, as before.
 -/
 def declNameToLink (name : Name) : HtmlM String := do
   let res ← getResult
   let module := res.moduleNames[res.name2ModIdx[name]!.toNat]!
+  if ← moduleIsExternal module then
+    if let some base ← depsDocsBaseUrl? module then
+      -- The search index of a documentation site omits auto-generated eliminators, so `/find`
+      -- cannot resolve them: link to their inductive type instead.
+      let target := match name with
+        | .str parent suffix =>
+          if isAutoGeneratedSuffix suffix && res.name2ModIdx.contains parent then parent else name
+        | _ => name
+      return base ++ "/find/?pattern=" ++ encodeURIComponent target.toString ++ "#doc"
   return (← moduleNameToLink module) ++ "#" ++ name.toString
 
 /--
@@ -305,15 +447,12 @@ where
     | _ => .anonymous
 
 /--
-Converts `RenderedCode` to HTML with declaration links.
+Finds the link target for a constant that appears in code.
 
-Returns `(hasAnchor, html)` where `hasAnchor` indicates if the result contains an `<a>` tag. This is
-tracked to avoid creating nested anchors (which is invalid HTML).
-
-For `.const name` tags, it first checks whether the name is a valid link target (that is, a
-non-private name in `name2ModIdx`). If so, it links directly to that name. If not, it applies
-`Lean.privateToUserName?` to convert internal private names to user-facing names (e.g.,
-`_private.Init.Prelude.0.Foo.helper` → `Foo.helper`) and then tries:
+It first checks whether the name is a valid link target (that is, a non-private name in
+`name2ModIdx`). If so, it links directly to that name. If not, it applies `Lean.privateToUserName?`
+to convert internal private names to user-facing names (e.g., `_private.Init.Prelude.0.Foo.helper`
+→ `Foo.helper`) and then tries:
 
 1. **Auxiliary name removal** (`findLinkableParent`): Strip trailing components that start with `_`
    or are numeric (e.g., `Foo.bar._proof_2` → `Foo.bar`). This handles auto-generated auxiliary
@@ -321,7 +460,36 @@ non-private name in `name2ModIdx`). If so, it links directly to that name. If no
 2. **Module link**: For private names where no declaration was found, extract the module name from
    the private prefix and link to the module page (e.g., `_private.Init.Prelude.0.Foo` → module
    `Init.Prelude`).
-3. **Give up**: Wrap in `<span class="fn">` with no link.
+3. **Give up**: Return `none`.
+-/
+def constNameToLink? (name : Name) : HtmlM (Option String) := do
+  let name2ModIdx := (← getResult).name2ModIdx
+  -- Direct match: non-private name in name2ModIdx
+  if name2ModIdx.contains name && (Lean.privatePrefix? name).isNone then
+    return some (← declNameToLink name)
+  -- Resolve private names, then try the remaining steps
+  let nameToSearch := Lean.privateToUserName? name |>.getD name
+  -- Step 1: Auxiliary name removal
+  if let some target := findLinkableParent name2ModIdx nameToSearch then
+    return some (← declNameToLink target)
+  -- Step 2: Module link
+  if let some pfx := Lean.privatePrefix? name then
+    let modName := moduleFromPrivatePrefix pfx
+    if modName != Name.anonymous then
+      return some (← moduleNameToLink modName)
+  -- Step 3: Give up
+  return none
+
+/--
+Converts `RenderedCode` to HTML with declaration links.
+
+Returns `(hasAnchor, html)` where `hasAnchor` indicates if the result contains an `<a>` tag. This is
+tracked to avoid creating nested anchors (which is invalid HTML).
+
+For `.const name` tags, the link target is found by `constNameToLink?`. If there is none, the code is
+wrapped in `<span class="fn">` with no link. A link's hover signature follows `DOCGEN_LINK_HOVERS` (see
+`linkSignatureAttr?`). A `.var` is wrapped in `<span class="fn">`, with its type as hover text in the
+`inline` and `table` modes.
 -/
 partial def renderedCodeToHtmlAux (code : RenderedCode) : HtmlM (Bool × Array Html) := do
   match code with
@@ -334,42 +502,14 @@ partial def renderedCodeToHtmlAux (code : RenderedCode) : HtmlM (Bool × Array H
     let (innerHasAnchor, innerHtml) ← renderedCodeToHtmlAux inner
     match tag with
     | .const name =>
-      let name2ModIdx := (← getResult).name2ModIdx
-      -- Direct match: non-private name in name2ModIdx
-      if name2ModIdx.contains name && (Lean.privatePrefix? name).isNone then
-        let link ← declNameToLink name
+      match ← constNameToLink? name with
+      | some link =>
         if innerHasAnchor then
           return (true, innerHtml)
         else
-          return (true, #[html%{<a href={link}>{innerHtml}</a>}])
-      else
-        -- Resolve private names, then try the remaining steps
-        let nameToSearch := Lean.privateToUserName? name |>.getD name
-        -- Step 1: Auxiliary name removal
-        match findLinkableParent name2ModIdx nameToSearch with
-        | some target =>
-          let link ← declNameToLink target
-          if innerHasAnchor then
-            return (true, innerHtml)
-          else
-            return (true, #[html%{<a href={link}>{innerHtml}</a>}])
-        | none =>
-          -- Step 2: Module link
-          match Lean.privatePrefix? name with
-          | some pfx =>
-            let modName := moduleFromPrivatePrefix pfx
-            if modName != Name.anonymous then
-              let link ← moduleNameToLink modName
-              if innerHasAnchor then
-                return (true, innerHtml)
-              else
-                return (true, #[html%{<a href={link}>{innerHtml}</a>}])
-            else
-              -- Step 3: Give up
-              return (innerHasAnchor, fn innerHtml)
-          | none =>
-            -- Step 3: Give up
-            return (innerHasAnchor, fn innerHtml)
+          let attrs := #[("href", link)] ++ (← linkSignatureAttr? name).toArray
+          return (true, #[Html.element "a" attrs innerHtml])
+      | none => return (innerHasAnchor, fn innerHtml)
     | .sort _ =>
       let link := s!"{← getRoot}foundational_types.html"
       -- Avoid nested anchors
@@ -384,6 +524,9 @@ partial def renderedCodeToHtmlAux (code : RenderedCode) : HtmlM (Bool × Array H
     | .keyword => return (innerHasAnchor, innerHtml)
     | .string => return (innerHasAnchor, innerHtml)
     | .otherExpr => return (innerHasAnchor, fn innerHtml)
+    | .var type =>
+      let some title ← varTypeTitle? type | return (innerHasAnchor, fn innerHtml)
+      return (innerHasAnchor, #[Html.element "span" #[("class", "fn"), ("title", title)] innerHtml])
 where
   fn (html : Array Html) : Array Html := #[html%{<span class="fn">{html}</span>}]
 
@@ -399,7 +542,7 @@ information about what the identifiers mean, into an HTML object that links
 to as much information as possible.
 -/
 def infoFormatToHtml (i : CodeWithInfos) : HtmlM (Array Html) :=
-  renderedCodeToHtml (renderTagged i)
+  renderedCodeToHtml (renderTaggedWith (m := Id) (fun _ _ _ => "") i)
 
 def baseHtmlHeadDeclarations : BaseHtmlM (Array Html) := do
   return #[
