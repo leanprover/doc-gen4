@@ -10,7 +10,7 @@ import DocGen4.Output.Class
 import DocGen4.Output.Definition
 import DocGen4.Output.Instance
 import DocGen4.Output.ClassInductive
-import DocGen4.Output.DocString
+import DocGen4.Output.VersoDocString
 import DocGen4.Process
 
 namespace DocGen4
