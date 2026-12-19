@@ -116,6 +116,7 @@ structure MathlibCitation where
   /-- The citation key in the bibliography. -/
   key : String
 
+@[instance_reducible]
 private unsafe def mathlibCitationTypeNameImpl : TypeName MathlibCitation :=
   TypeName.mk _ `Mathlib.VersoRoles.Citation
 
