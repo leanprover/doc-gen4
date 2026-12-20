@@ -226,6 +226,15 @@ def process (task : AnalyzeTask) : MetaM AnalyzerResult := do
         }
         let analysis ← Prod.fst <$> ((DocInfo.ofConstant (name, cinfo)).run options).toIO config { env := env } {} {}
         if let some dinfo := analysis then
+          -- Record whether the declaration (transitively) depends on `sorryAx`,
+          -- so the documentation can mark it. `Lean.collectAxioms` resolves
+          -- imported declarations through the precomputed exported-axioms
+          -- extension, so this walk stays module-local.
+          let dinfo ← if dinfo.shouldRender then
+            let axs ← collectAxioms name
+            pure (dinfo.setDependsOnSorryAx (axs.contains ``sorryAx))
+          else
+            pure dinfo
           let moduleName := allModules[modidx]!
           let module := res[moduleName]!
           return res.insert moduleName {module with members := module.members.push (ModuleMember.docInfo dinfo)}
