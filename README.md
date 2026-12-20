@@ -91,6 +91,29 @@ The different options are:
 ## Disabling equations
 Generation of equations for definitions is enabled by default, but can be disabled by setting the `DISABLE_EQUATIONS` environment variable to `1`.
 
+## Setting the heartbeat limit
+
+The analysis that extracts documentation information from a module runs with a
+heartbeat limit by default (`100000` heartbeats for the whole run, `5000` for
+each single declaration, after which a warning is printed and the declaration
+is skipped). A different limit — in heartbeats, like the `maxHeartbeats`
+option, with `0` disabling the limit — can be set with the `--maxHeartbeats`
+flag of the `single` and `genCore` subcommands, e.g.
+
+```
+doc-gen4 single --maxHeartbeats 200000 MyModule api-docs.db <sourceUri>
+```
+
+or, when building through Lake (`lake build <lib>:docs`), with the
+`DOCGEN_MAX_HEARTBEATS` environment variable:
+
+```
+DOCGEN_MAX_HEARTBEATS=200000 lake build MyLib:docs
+```
+
+The flag takes precedence over the environment variable and applies to both
+the whole run and the per-declaration limit.
+
 ## How does `docs#Nat.add` from the Lean Zulip work?
 If someone sends a message that contains `docs#Nat.add` on the Lean Zulip this will
 automatically link to `Nat.add` from the `mathlib4` documentation. The way that this
