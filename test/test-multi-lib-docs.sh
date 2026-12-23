@@ -3,6 +3,7 @@
 # Regression test for the `docs` facet. It verifies that:
 #   * one `lake build` of several libraries produces HTML for all of them;
 #   * an incremental build of a third library keeps the pages of the first two;
+#   * querying an up-to-date library still reports its own HTML files;
 #   * a change in a module reaches the HTML, whether the module is a library
 #     root or an import of one;
 #   * a removed declaration and a changed docstring reach the HTML;
@@ -110,6 +111,23 @@ check_html LibA LibB
 echo "=== Building LibC:docs incrementally ==="
 (cd "$TEST_DIR" && lake build LibC:docs)
 check_html LibA LibB LibC
+
+# Check only the test libraries' pages, ignoring Lean's own docs and static files.
+# Each cached target should report its own imports even after LibC was built last.
+check_pages() {
+  local lib="$1"
+  shift
+  local pages
+  pages="$(cd "$TEST_DIR" && lake query --no-build "$lib:docs" |
+    tr '\\' '/' | sed -n 's|^.*/doc/\(Lib[ABC].*\.html\)$|\1|p' | LC_ALL=C sort)"
+  if ! diff -u <(printf '%s\n' "$@") <(echo "$pages"); then
+    echo "FAIL: $lib:docs reported the wrong pages"
+    exit 1
+  fi
+}
+check_pages LibA LibA.html LibA/Basic.html
+check_pages LibB LibB.html
+check_pages LibC LibC.html
 
 # --- Phase 3: modify LibA, ensure that the change shows up in the HTML ---
 

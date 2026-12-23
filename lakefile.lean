@@ -357,7 +357,9 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
   let basePath := buildDir / "doc"
   let dbPath := buildDir / "api-docs.db"
   let dataFile := basePath / "declarations" / "declaration-data.bmp"
-  let markerFile := buildDir / "doc-data" / s!"{markerName}.docs_built"
+  -- Store the manifest in the target's marker. Keep the name so docgen-action
+  -- can still force HTML generation by removing the .docs_built files.
+  let manifestFile := buildDir / "doc-data" / s!"{markerName}.docs_built"
   let staticFiles := #[
     basePath / "style.css",
     basePath / "favicon.svg",
@@ -384,19 +386,23 @@ def generateHtmlDocs (markerName : String) (rootMods : Array Module) (descriptio
   ]
   let coreRoots := #[`Init, `Std, `Lake, `Lean]
   let rootNames := rootMods.map (·.name) ++ coreRoots
-  let manifestFile := buildDir / "doc-manifest.json"
   coreJob.bindM fun _ => do
     docInfoJobs.bindM fun _ => do
       bibPrepassJob.bindM fun _ => do
         exeJob.mapM fun exeFile => do
-          buildFileUnlessUpToDate' markerFile do
+          -- Invalidate old markers that contain only a hash.
+          addTrace <| BuildTrace.ofHash (.ofString "docs-manifest-v1")
+          -- Keep the input trace too: a docstring edit can change the HTML
+          -- without changing any paths in the manifest.
+          let depTrace ← getTrace
+          buildFileUnlessUpToDate' manifestFile do
             logInfo description
             proc {
               cmd := exeFile.toString
               args := #["fromDb", "--build", buildDir.toString, "--manifest", manifestFile.toString, dbPath.toString] ++ rootNames.map (·.toString)
               env := ← getAugmentedEnv
             }
-            writeMarker markerFile
+          addTrace depTrace
           let traces ← staticFiles.mapM computeTrace
           addTrace <| mixTraceArray traces
           -- We read the manifest to determine which HTML files were generated because we only
