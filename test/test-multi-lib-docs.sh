@@ -2,6 +2,7 @@
 #
 # Regression test for the `docs` facet. It verifies that:
 #   * one `lake build` of several libraries produces HTML for all of them;
+#   * protected declarations keep their modifier in HTML and search headers;
 #   * an incremental build of a third library keeps the pages of the first two;
 #   * a change in a module reaches the HTML, whether the module is a library
 #     root or an import of one;
@@ -59,6 +60,21 @@ EOF
 cat > "$TEST_DIR/LibB.lean" << 'EOF'
 /-- A greeting from LibB -/
 def libBGreeting := "hello from B"
+
+namespace LibB
+protected theorem needsNamespace : True := trivial
+theorem plainName : True := trivial
+protected abbrev answer := 42
+protected unsafe def rawValue := 12
+
+structure Record where
+  protected mk ::
+  protected field : Nat
+
+inductive Choice where
+  | protected special
+  | regular
+end LibB
 EOF
 
 cat > "$TEST_DIR/LibC.lean" << 'EOF'
@@ -104,6 +120,37 @@ check_up_to_date() {
 echo "=== Building LibA:docs and LibB:docs ==="
 (cd "$TEST_DIR" && lake build LibA:docs LibB:docs)
 check_html LibA LibB
+
+# Check the displayed modifier while keeping the search filter's kind unchanged.
+python3 - "$DOC_DIR/LibB.html" "$DOC_DATA_DIR/declaration-data-LibB.bmp" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+page = Path(sys.argv[1]).read_text(encoding="utf-8")
+data = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+decls = {d["info"]["name"]: d for d in data["declarations"]}
+for name, kind, description in [
+    ("LibB.needsNamespace", "theorem", "protected theorem"),
+    ("LibB.plainName", "theorem", "theorem"),
+    ("LibB.answer", "def", "protected abbrev"),
+    ("LibB.rawValue", "def", "protected unsafe def"),
+]:
+    decl = decls[name]
+    assert decl["info"]["kind"] == kind, name
+    assert f'<span class="decl_kind">{description}</span>' in decl["header"], name
+    assert decl["header"] in page, name
+
+# Nested members have their own search headers and appear inline on the page.
+for name, label in [
+    ("LibB.Record.mk", "protected mk ::"),
+    ("LibB.Record.field", "protected field"),
+    ("LibB.Choice.special", "protected special"),
+]:
+    assert 'class="decl_kind">protected ' in decls[name]["header"], name
+    member = page.split(f'id="{name}"', 1)[1].split("</li>", 1)[0]
+    assert label in " ".join(member.split()), name
+PY
 
 # --- Phase 2: add LibC incrementally, verify A and B survive ---
 

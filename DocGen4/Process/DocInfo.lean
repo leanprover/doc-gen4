@@ -208,7 +208,7 @@ def ofConstant : (Name × ConstantInfo) → AnalyzeM (Option DocInfo) :=
   | ConstantInfo.quotInfo i => return some <| opaqueInfo (← OpaqueInfo.ofQuotVal i)
   | ConstantInfo.recInfo _ => return none
 
-def getKindDescription : DocInfo → String
+private def getBaseKindDescription : DocInfo → String
 | axiomInfo i => if i.isUnsafe then "unsafe axiom" else "axiom"
 | theoremInfo _ => "theorem"
 | opaqueInfo i =>
@@ -244,6 +244,9 @@ def getKindDescription : DocInfo → String
 | classInfo _ => "class"
 | classInductiveInfo _ => "class inductive"
 | ctorInfo _ => "constructor"
+
+def getKindDescription (doc : DocInfo) : String :=
+  doc.toInfo.withProtected doc.getBaseKindDescription
 
 end DocInfo
 

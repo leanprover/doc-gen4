@@ -17,7 +17,7 @@ def instancesForToHtml (typeName : Name) : BaseHtmlM Html := do
   }
 
 def ctorToHtml (c : Process.ConstructorInfo) : HtmlM Html := do
-  let shortName := c.name.componentsRev.head!.toString
+  let shortName := c.withProtected c.name.componentsRev.head!.toString
   let name := c.name.toString
   let args ← c.args.mapM argToHtml
   if let some doc := c.doc then
