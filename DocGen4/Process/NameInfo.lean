@@ -82,9 +82,12 @@ def getDocString? (env : Environment) (name : Name) : IO (Option (String ⊕ (Ve
     return (·.map .inl) (← Lean.findDocString? env name)
 
 
-def NameInfo.ofTypedName (n : Name) (t : Expr) : MetaM NameInfo := do
+private def NameInfo.ofRenderedType (n : Name) (type : RenderedCode) : MetaM NameInfo := do
   let env ← getEnv
-  return { name := n, type := ← prettyPrintTerm t, doc := ← getDocString? env n}
+  return { name := n, type, doc := ← getDocString? env n, isProtected := Lean.isProtected env n }
+
+def NameInfo.ofTypedName (n : Name) (t : Expr) : MetaM NameInfo := do
+  NameInfo.ofRenderedType n (← prettyPrintTerm t)
 
 /--
 Pretty prints a `Lean.Parser.Term.bracketedBinder`.
@@ -137,7 +140,7 @@ def Info.ofTypedName (n : Name) (t : Expr) : MetaM Info := do
   -- TODO: Maybe selection range is more relevant? Figure this out in the future
   | some range =>
     return {
-      toNameInfo := { name := n, type, doc := ← getDocString? (← getEnv) n},
+      toNameInfo := ← NameInfo.ofRenderedType n type,
       args,
       declarationRange := range.range,
       attrs := ← getAllAttributes n

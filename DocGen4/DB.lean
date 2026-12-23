@@ -77,7 +77,7 @@ structure WriteDB where
   saveStructure (modName : String) (position : Int64) (isClass : Bool) : IO Unit
   saveStructureConstructor (modName : String) (position : Int64) (ctorPos : Int64) (info : Process.NameInfo) : IO Unit
   /-- Save minimal info to name_info for name lookups (not for rendering) -/
-  saveNameOnly (modName : String) (position : Int64) (kind : String) (name : Lean.Name) (type : RenderedCode) (declRange : Lean.DeclarationRange) : IO Unit
+  saveNameOnly (modName : String) (position : Int64) (kind : String) (info : Process.NameInfo) (declRange : Lean.DeclarationRange) : IO Unit
   saveStructureParent (modName : String) (position : Int64) (sequence : Int32) (projectionFn : String) (type : RenderedCode) : IO Unit
   saveStructureField (modName : String) (position : Int64) (sequence : Int64) (projName : String) (type : RenderedCode) (isDirect : Bool) : IO Unit
   saveStructureFieldArg (modName : String) (position : Int64) (fieldSeq : Int64) (argSeq : Int64) (binder : RenderedCode) (isImplicit : Bool) : IO Unit
@@ -171,7 +171,7 @@ private def WriteStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO
     saveVersoDocstringStmt := ← sqlite.prepare "INSERT INTO declaration_verso_docstrings (module_name, position, content) VALUES (?, ?, ?)"
     saveDeclarationRangeStmt := ← sqlite.prepare
       "INSERT INTO declaration_ranges (module_name, position, start_line, start_column, start_utf16, end_line, end_column, end_utf16) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    saveInfoStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    saveInfoStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render, is_protected) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     saveArgStmt := ← sqlite.prepare "INSERT INTO declaration_args (module_name, position, sequence, binder, is_implicit) VALUES (?, ?, ?, ?, ?)"
     saveAttrStmt := ← sqlite.prepare "INSERT INTO declaration_attrs (module_name, position, sequence, attr) VALUES (?, ?, ?, ?)"
     saveAxiomStmt := ← sqlite.prepare "INSERT INTO axioms (module_name, position, is_unsafe) VALUES (?, ?, ?)"
@@ -188,7 +188,7 @@ private def WriteStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO
     saveStructureParentStmt := ← sqlite.prepare "INSERT INTO structure_parents (module_name, position, sequence, projection_fn, type) VALUES (?, ?, ?, ?, ?)"
     saveStructureFieldStmt := ← sqlite.prepare "INSERT INTO structure_fields (module_name, position, sequence, proj_name, type, is_direct) VALUES (?, ?, ?, ?, ?, ?)"
     saveStructureFieldArgStmt := ← sqlite.prepare "INSERT INTO structure_field_args (module_name, position, field_sequence, arg_sequence, binder, is_implicit) VALUES (?, ?, ?, ?, ?, ?)"
-    saveNameOnlyStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render) VALUES (?, ?, ?, ?, ?, 0, 0)"
+    saveNameOnlyStmt := ← sqlite.prepare "INSERT INTO name_info (module_name, position, kind, name, type, sorried, render, is_protected) VALUES (?, ?, ?, ?, ?, 0, 0, ?)"
     saveInternalNameStmt := ← sqlite.prepare "INSERT OR IGNORE INTO internal_names (name, target_module, target_position) VALUES (?, ?, ?)"
     saveTacticStmt := ← sqlite.prepare "INSERT INTO tactics (module_name, internal_name, user_name, doc_string) VALUES (?, ?, ?, ?)"
     saveTacticTagStmt := ← sqlite.prepare "INSERT INTO tactic_tags (module_name, internal_name, tag) VALUES (?, ?, ?)"
@@ -247,6 +247,7 @@ private def WriteStmts.saveInfo (s : WriteStmts) (modName : String) (position : 
   s.saveInfoStmt.bind 5 info.type
   s.saveInfoStmt.bind 6 info.sorried
   s.saveInfoStmt.bind 7 info.render
+  s.saveInfoStmt.bind 8 info.isProtected
   run s.saveInfoStmt
   match info.doc with
   | some (.inl md) => s.saveMarkdownDocstring modName position md
@@ -381,12 +382,13 @@ private def WriteStmts.saveStructureFieldArg (s : WriteStmts) (modName : String)
   s.saveStructureFieldArgStmt.bind 6 isImplicit
   run s.saveStructureFieldArgStmt
 
-private def WriteStmts.saveNameOnly (s : WriteStmts) (modName : String) (position : Int64) (kind : String) (name : Lean.Name) (type : RenderedCode) (declRange : Lean.DeclarationRange) : IO Unit := withDbContext "write:insert:name_info:nameonly" do
+private def WriteStmts.saveNameOnly (s : WriteStmts) (modName : String) (position : Int64) (kind : String) (info : Process.NameInfo) (declRange : Lean.DeclarationRange) : IO Unit := withDbContext "write:insert:name_info:nameonly" do
   s.saveNameOnlyStmt.bind 1 modName
   s.saveNameOnlyStmt.bind 2 position
   s.saveNameOnlyStmt.bind 3 kind
-  s.saveNameOnlyStmt.bind 4 name.toString
-  s.saveNameOnlyStmt.bind 5 type
+  s.saveNameOnlyStmt.bind 4 info.name.toString
+  s.saveNameOnlyStmt.bind 5 info.type
+  s.saveNameOnlyStmt.bind 6 info.isProtected
   run s.saveNameOnlyStmt
   s.saveDeclarationRange modName position declRange
 
@@ -436,7 +438,7 @@ def ensureWriteDb (values : DocstringValues) (dbFile : System.FilePath) : IO Wri
     saveStructureParent modName position sequence projectionFn type := writeMutex.atomically do (← get).saveStructureParent modName position sequence projectionFn type
     saveStructureField modName position sequence projName type isDirect := writeMutex.atomically do (← get).saveStructureField modName position sequence projName type isDirect
     saveStructureFieldArg modName position fieldSeq argSeq binder isImplicit := writeMutex.atomically do (← get).saveStructureFieldArg modName position fieldSeq argSeq binder isImplicit
-    saveNameOnly modName position kind name type declRange := writeMutex.atomically do (← get).saveNameOnly modName position kind name type declRange
+    saveNameOnly modName position kind info declRange := writeMutex.atomically do (← get).saveNameOnly modName position kind info declRange
     saveInternalName name targetModule targetPosition := writeMutex.atomically do (← get).saveInternalName name targetModule targetPosition
     saveTactic modName tactic := writeMutex.atomically do (← get).saveTactic modName tactic
   }
@@ -629,7 +631,7 @@ where
     db.saveStructureConstructor modName pos ctorPos info.ctor
     -- Also save to name_info for name lookups (constructor is not rendered separately)
     -- Use the structure's declaration range for the constructor
-    db.saveNameOnly modName ctorPos "constructor" info.ctor.name info.ctor.type info.declarationRange
+    db.saveNameOnly modName ctorPos "constructor" info.ctor info.declarationRange
     let mut seq : Int32 := 0
     for parent in info.parents do
       db.saveStructureParent modName pos seq parent.projFn.toString parent.type

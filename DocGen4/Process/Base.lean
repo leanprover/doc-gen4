@@ -45,7 +45,13 @@ structure NameInfo where
   HTML output phase.
   -/
   doc : Option (String ⊕ (VersoDocString × String))
+  /-- Whether opening the namespace leaves this declaration qualified. -/
+  isProtected : Bool := false
   deriving Inhabited
+
+/-- Add the visibility modifier to a declaration kind or a nested member's name. -/
+def NameInfo.withProtected (info : NameInfo) (text : String) : String :=
+  if info.isProtected then "protected " ++ text else text
 
 /--
 An argument to a declaration, e.g. the `(x : Nat)` in `def foo (x : Nat) := x`.

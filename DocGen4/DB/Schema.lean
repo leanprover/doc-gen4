@@ -181,6 +181,7 @@ CREATE TABLE IF NOT EXISTS name_info (
   type BLOB NOT NULL,
   sorried INTEGER NOT NULL,
   render INTEGER NOT NULL,
+  is_protected INTEGER NOT NULL,
   PRIMARY KEY (module_name, position),
   FOREIGN KEY (module_name) REFERENCES modules(name) ON DELETE CASCADE
 );

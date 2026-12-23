@@ -22,7 +22,7 @@ private def getShort' : Name → Name
 Render a single field consisting of its documentation, its name and its type as HTML.
 -/
 def fieldToHtml (structName : Name) (f : Process.FieldInfo) : HtmlM Html := do
-  let shortName := getShort f.name
+  let shortName := f.withProtected (getShort f.name)
   let args ← f.args.mapM argToHtml
   if f.isDirect then
     let name := f.name.toString
@@ -91,14 +91,14 @@ Render all information about a structure as HTML.
 -/
 def structureToHtml (i : Process.StructureInfo) : HtmlM (Array Html) := do
   let structureHtml ← do
-    if Name.isSuffixOf `mk i.ctor.name then
+    if Name.isSuffixOf `mk i.ctor.name && !i.ctor.isProtected then
       pure html%{
         <ul class="structure_fields" id={i.ctor.name.toString}>
           {← i.fieldInfo.mapM (fieldToHtml i.name)}
         </ul>
       }
     else
-      let ctorShortName := i.ctor.name.componentsRev.head!.toString
+      let ctorShortName := i.ctor.withProtected i.ctor.name.componentsRev.head!.toString
       pure html%{
         <ul class="structure_ext">
           <li id={i.ctor.name.toString} class="structure_ext_ctor">{s!"{ctorShortName} "} :: (</li>

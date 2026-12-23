@@ -128,12 +128,13 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
   --   7: md.text         8: v.content
   --   9: dr.start_line  10: dr.start_column  11: dr.start_utf16
   --  12: dr.end_line    13: dr.end_column    14: dr.end_utf16
+  --  15: n.is_protected
   let loadFieldsJoinedStmt ← sqlite.prepare
     "SELECT f.sequence, f.proj_name, f.type, f.is_direct, \
             n.module_name, n.position, n.render, \
             md.text, v.content, \
             dr.start_line, dr.start_column, dr.start_utf16, \
-            dr.end_line, dr.end_column, dr.end_utf16 \
+            dr.end_line, dr.end_column, dr.end_utf16, n.is_protected \
      FROM structure_fields f \
      LEFT JOIN name_info n ON n.name = f.proj_name \
      LEFT JOIN declaration_markdown_docstrings md \
@@ -146,9 +147,13 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
      ORDER BY f.sequence"
   let lookupProjStmt ← sqlite.prepare "SELECT module_name, position FROM name_info WHERE name = ? LIMIT 1"
   let lookupRenderStmt ← sqlite.prepare "SELECT render FROM name_info WHERE module_name = ? AND position = ?"
-  let loadStructCtorStmt ← sqlite.prepare "SELECT name, type, ctor_position FROM structure_constructors WHERE module_name = ? AND position = ?"
+  let loadStructCtorStmt ← sqlite.prepare
+    "SELECT c.name, c.type, c.ctor_position, n.is_protected \
+     FROM structure_constructors c \
+     JOIN name_info n ON n.module_name = c.module_name AND n.position = c.ctor_position \
+     WHERE c.module_name = ? AND c.position = ?"
   let loadCtorPosStmt ← sqlite.prepare "SELECT c.position FROM constructors c WHERE c.module_name = ? AND c.type_position = ? ORDER BY c.position"
-  let loadCtorInfoStmt ← sqlite.prepare "SELECT name, type, sorried, render FROM name_info WHERE module_name = ? AND position = ?"
+  let loadCtorInfoStmt ← sqlite.prepare "SELECT name, type, sorried, render, is_protected FROM name_info WHERE module_name = ? AND position = ?"
   let readAxiomStmt ← sqlite.prepare "SELECT is_unsafe FROM axioms WHERE module_name = ? AND position = ?"
   let readOpaqueStmt ← sqlite.prepare "SELECT safety FROM opaques WHERE module_name = ? AND position = ?"
   let readDefinitionStmt ← sqlite.prepare "SELECT is_unsafe, hints, is_noncomputable FROM definitions WHERE module_name = ? AND position = ?"
@@ -162,10 +167,10 @@ private def ReadStmts.prepare (sqlite : SQLite) (values : DocstringValues) : IO 
   let buildNameInfoStmt ← sqlite.prepare "SELECT name, module_name FROM name_info"
   let buildInternalNamesStmt ← sqlite.prepare "SELECT name, target_module FROM internal_names"
   let loadModuleMembersStmt ← sqlite.prepare
-    "SELECT position, kind, name, type, sorried, render, NULL as mod_doc \
+    "SELECT position, kind, name, type, sorried, render, is_protected, NULL as mod_doc \
      FROM name_info WHERE module_name = ? \
      UNION ALL \
-     SELECT position, NULL, NULL, NULL, 0, 0, text \
+     SELECT position, NULL, NULL, NULL, 0, 0, 0, text \
      FROM module_docs_markdown WHERE module_name = ? \
      ORDER BY position"
   let loadTacticsStmt ← sqlite.prepare "SELECT internal_name, user_name, doc_string FROM tactics WHERE module_name = ?"
@@ -270,14 +275,15 @@ private def ReadStmts.loadDeclarationRange (s : ReadStmts) (moduleName : String)
   return none
 
 open Lean SQLite.Blob in
-private def ReadStmts.loadInfo (s : ReadStmts) (moduleName : String) (position : Int64) (name : Name) (typeBlob : ByteArray) (sorried : Bool) (render : Bool) : IO Process.Info := do
+private def ReadStmts.loadInfo (s : ReadStmts) (moduleName : String) (position : Int64) (name : Name)
+    (typeBlob : ByteArray) (sorried render isProtected : Bool) : IO Process.Info := do
   let type ← readRenderedCode typeBlob
   let doc ← s.loadDocstring moduleName position
   let args ← s.loadArgs moduleName position
   let attrs ← s.loadAttrs moduleName position
   let some declRange ← s.loadDeclarationRange moduleName position
     | throw <| IO.userError s!"Missing declaration range for {name}"
-  return { name, type, doc, args, declarationRange := declRange, attrs, sorried, render }
+  return { name, type, doc, args, declarationRange := declRange, attrs, sorried, render, isProtected }
 
 open Lean SQLite.Blob in
 private def ReadStmts.loadEquations (s : ReadStmts) (moduleName : String) (position : Int64) : IO (Option (Array RenderedCode) × Bool) := withDbContext "read:definition_equations" do
@@ -357,12 +363,13 @@ private def ReadStmts.loadStructureFields (s : ReadStmts) (moduleName : String) 
     let typeBlob ← stmt.columnBlob 2
     let type ← readRenderedCode typeBlob
     let isDirect := (← stmt.columnInt64 3) != 0
-    -- Columns 4-14 come from LEFT JOINs on name_info, declaration_markdown_docstrings, declaration_verso_docstrings, declaration_ranges
+    -- Columns 4-15 come from LEFT JOINs on name_info, declaration_markdown_docstrings, declaration_verso_docstrings, declaration_ranges
     let projFound := (← stmt.columnType 4) != .null
-    let (doc, attrs, declRange, render) ← if projFound then do
+    let (doc, attrs, declRange, render, isProtected) ← if projFound then do
       let projModName ← stmt.columnText 4
       let projPos ← stmt.columnInt64 5
       let render := (← stmt.columnInt64 6) != 0
+      let isProtected := (← stmt.columnInt64 15) != 0
       let doc ← do
         let md? ← if (← stmt.columnType 7) != .null then
             pure <| some (← stmt.columnText 7)
@@ -390,13 +397,13 @@ private def ReadStmts.loadStructureFields (s : ReadStmts) (moduleName : String) 
       else
         pure none
       let attrs ← s.loadAttrs projModName projPos
-      pure (doc, attrs, declRange, render)
+      pure (doc, attrs, declRange, render, isProtected)
     else
-      pure (none, #[], none, true)
+      pure (none, #[], none, true, false)
     let args ← s.loadStructureFieldArgs moduleName position fieldSeq
     fields := fields.push {
       name, type, doc, args, declarationRange := declRange.getD default,
-      attrs, render, isDirect
+      attrs, render, isProtected, isDirect
     }
   done stmt
   return fields
@@ -409,10 +416,11 @@ private def ReadStmts.loadStructureConstructor (s : ReadStmts) (moduleName : Str
     let name := (← s.loadStructCtorStmt.columnText 0).toName
     let typeBlob ← s.loadStructCtorStmt.columnBlob 1
     let ctorPos ← s.loadStructCtorStmt.columnInt64 2
+    let isProtected := (← s.loadStructCtorStmt.columnInt64 3) != 0
     done s.loadStructCtorStmt
     let type ← readRenderedCode typeBlob
     let doc ← s.loadDocstring moduleName ctorPos
-    return some { name, type, doc }
+    return some { name, type, doc, isProtected }
   done s.loadStructCtorStmt
   return none
 
@@ -433,8 +441,9 @@ private def ReadStmts.loadConstructors (s : ReadStmts) (moduleName : String) (po
       let typeBlob ← s.loadCtorInfoStmt.columnBlob 1
       let sorried := (← s.loadCtorInfoStmt.columnInt64 2) != 0
       let render := (← s.loadCtorInfoStmt.columnInt64 3) != 0
+      let isProtected := (← s.loadCtorInfoStmt.columnInt64 4) != 0
       done s.loadCtorInfoStmt
-      let info ← s.loadInfo moduleName ctorPos name typeBlob sorried render
+      let info ← s.loadInfo moduleName ctorPos name typeBlob sorried render isProtected
       ctors := ctors ++ [info]
     else
       done s.loadCtorInfoStmt
@@ -442,8 +451,8 @@ private def ReadStmts.loadConstructors (s : ReadStmts) (moduleName : String) (po
 
 open Lean SQLite.Blob in
 private def ReadStmts.loadDocInfo (s : ReadStmts) (moduleName : String) (position : Int64) (kind : String)
-    (name : Name) (typeBlob : ByteArray) (sorried : Bool) (render : Bool) : IO (Option Process.DocInfo) := do
-  let info ← s.loadInfo moduleName position name typeBlob sorried render
+    (name : Name) (typeBlob : ByteArray) (sorried render isProtected : Bool) : IO (Option Process.DocInfo) := do
+  let info ← s.loadInfo moduleName position name typeBlob sorried render isProtected
   match kind with
   | "axiom" => readAxiom info
   | "theorem" => return some <| .theoremInfo { toInfo := info }
@@ -609,7 +618,7 @@ private def ReadStmts.loadModule (s : ReadStmts) (moduleName : Name) : IO Proces
     let position ← s.loadModuleMembersStmt.columnInt64 0
     if (← s.loadModuleMembersStmt.columnNull 1) then
       -- Module docstrings (kind column is NULL)
-      let doc ← s.loadModuleMembersStmt.columnText 6
+      let doc ← s.loadModuleMembersStmt.columnText 7
       match (← s.loadDeclarationRange modNameStr position) with
       | some declRange => members := members.push (.modDoc { doc, declarationRange := declRange })
       | none => IO.eprintln s!"warning: missing declaration range for module docstring at position {position} in module '{modNameStr}'; skipping"
@@ -620,7 +629,8 @@ private def ReadStmts.loadModule (s : ReadStmts) (moduleName : Name) : IO Proces
       let typeBlob ← s.loadModuleMembersStmt.columnBlob 3
       let sorried := (← s.loadModuleMembersStmt.columnInt64 4) != 0
       let render := (← s.loadModuleMembersStmt.columnInt64 5) != 0
-      match (← s.loadDocInfo modNameStr position kind name typeBlob sorried render) with
+      let isProtected := (← s.loadModuleMembersStmt.columnInt64 6) != 0
+      match (← s.loadDocInfo modNameStr position kind name typeBlob sorried render isProtected) with
       | some docInfo => members := members.push (.docInfo docInfo)
       | none => IO.eprintln s!"warning: failed to load declaration '{name}' (kind '{kind}') at position {position} in module '{modNameStr}'; skipping"
   done s.loadModuleMembersStmt
